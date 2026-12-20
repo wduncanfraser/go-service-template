@@ -7,10 +7,6 @@ on:
     - main
   pull_request:
 
-env:
-  SERVICE_TAG: go-service-template:latest
-  MIGRATIONS_TAG: go-service-template-migrations:latest
-
 jobs:
   lint-yaml:
     runs-on: ubuntu-24.04
@@ -163,12 +159,12 @@ jobs:
     # dump re-enabled.
     - name: Run database migrations
       run: |
-        docker build -t "$MIGRATIONS_TAG" db
+        docker build -t migrations db
         docker run --rm --network host --user 0 \
           -v "$PWD/db":/db \
           -e DATABASE_URL="postgres://postgres:admin@localhost:5432/todo?sslmode=disable" \
           -e DBMATE_NO_DUMP_SCHEMA=false \
-          "$MIGRATIONS_TAG" up
+          migrations up
 
     - name: Setup Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -190,12 +186,24 @@ jobs:
       contents: read
       security-events: write   # upload SARIF to GitHub Security tab
       actions: read            # required by upload-sarif on private repos
+    # The service and migrations images build and scan in parallel.
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [service, migrations]
+        include:
+        - image: service
+          context: .
+          tag: go-service-template:latest
+          # Matches the category main has always uploaded under, so existing alerts carry over.
+          sarif-category: .github/workflows/delivery.yml:docker-build
+        - image: migrations
+          context: db
+          tag: go-service-template-migrations:latest
+          sarif-category: .github/workflows/delivery.yml:docker-build/migrations
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-    - name: Set up QEMU
-      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -203,17 +211,16 @@ jobs:
     - name: Build
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
-        context: .
+        context: ${{ matrix.context }}
         push: false
         load: true             # export to local daemon so Trivy can scan it
-        tags: ${{ env.SERVICE_TAG }}
+        tags: ${{ matrix.tag }}
 
     - name: Scan image
-      id: trivy
       uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
       continue-on-error: true
       with:
-        image-ref: ${{ env.SERVICE_TAG }}
+        image-ref: ${{ matrix.tag }}
         format: sarif
         output: trivy-results.sarif
         severity: HIGH,CRITICAL
@@ -223,31 +230,7 @@ jobs:
       if: always()
       with:
         sarif_file: trivy-results.sarif
-        category: trivy-service
-
-    - name: Build migrations image
-      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-      with:
-        context: db
-        push: false
-        load: true
-        tags: ${{ env.MIGRATIONS_TAG }}
-
-    - name: Scan migrations image
-      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-      continue-on-error: true
-      with:
-        image-ref: ${{ env.MIGRATIONS_TAG }}
-        format: sarif
-        output: trivy-migrations.sarif
-        severity: HIGH,CRITICAL
-
-    - name: Upload migrations SARIF to GitHub Security tab
-      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-      if: always()
-      with:
-        sarif_file: trivy-migrations.sarif
-        category: trivy-migrations
+        category: ${{ matrix.sarif-category }}
 
   required-pr-checks:
     if: ${{ always() && github.event_name == 'pull_request' }}
