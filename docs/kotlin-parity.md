@@ -36,7 +36,6 @@ The last column says whether Kotlin should change to match; "No" marks a deliber
 | Behavior | Go | Kotlin | Backport to Kotlin? |
 |---|---|---|---|
 | Empty `name` | 400 (spec validation at the edge) | 422 (service validation) | No: Go decodes missing fields to zero values, so it validates against the schema first; `minLength` is caught there. Missing fields are 400 in both. |
-| Failed OAuth callback (bad `state`, failed token exchange) | 401 Problem Details | Empty 401 (Ktor's default) | Optional: cosmetic; add an OAuth `fallback` in `Security.kt` that responds with the Problem Details |
 
 Behaviors that intentionally match:
 
@@ -46,6 +45,7 @@ Behaviors that intentionally match:
 - `pageSize` outside 1–100 or `page` < 1 returns 400, with the same messages;
 - authorization checks run before the transaction opens, and tuple writes happen inside it;
 - the OAuth `state` is bound to the browser by an `oauth_state` cookie and verified before the token exchange;
+- a failed OAuth callback (bad `state`, failed token exchange) returns a 401 Problem Details;
 - `GET /sessions` returns `{userId, expiration}` per session, never tokens.
 
 When a backport lands, remove its row from the table.
