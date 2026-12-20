@@ -142,6 +142,15 @@ via `parent_list`.
 dbmate: create with `dbmate new <name>`, apply with `dbmate up` (this re-dumps `db/schema.sql`). Then run
 `make generate-db`.
 
+`db/Dockerfile` is the migrations image (dbmate + baked-in migrations, non-root, no schema dump), used by compose
+(with dev overrides) and CI. Its `FROM` is the only dbmate image pin.
+
+### Image pins
+
+Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into
+`test/integration/main_test.go` and workflow `services:`. `scripts/check-image-pins.sh` fails CI if a copy differs;
+`--fix` rewrites the copies. Change a tag in `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
+
 ## Style
 
 - Max line length 120 (lll). gofumpt + goimports, with the local prefix `github.com/wduncanfraser/go-service-template`.

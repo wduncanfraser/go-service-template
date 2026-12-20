@@ -79,12 +79,17 @@ services:
         condition: service_healthy
 
   dbmate:
-    image: ghcr.io/amacneil/dbmate:2.39
+    # The migrations image (db/Dockerfile), with development overrides: mount the working tree's
+    # db/ so new migrations apply without a rebuild, and write db/schema.sql back after migrating
+    # (as root, since the image's non-root user can't write to the bind mount).
+    build: ./db
+    user: "0"
     command: --wait --wait-timeout 10s migrate --strict --verbose
     environment:
       DATABASE_URL: postgresql://db:5432/todo?sslmode=disable
       PGUSER: postgres
       PGPASSWORD: admin
+      DBMATE_NO_DUMP_SCHEMA: "false"
     volumes:
     - ./db:/db
     networks:

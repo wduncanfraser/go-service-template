@@ -9,6 +9,7 @@ on:
 
 env:
   SERVICE_TAG: go-service-template:latest
+  MIGRATIONS_TAG: go-service-template-migrations:latest
 
 jobs:
   lint-yaml:
@@ -43,6 +44,16 @@ jobs:
         reporter: github-pr-review
         fail_level: warning
         level: warning
+
+  lint-image-pins:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Check image tags match compose.yaml and the Dockerfiles
+      run: scripts/check-image-pins.sh
 
   lint-api:
     runs-on: ubuntu-24.04
@@ -148,12 +159,16 @@ jobs:
         PGPASSWORD: admin
 
     # Re-dumps db/schema.sql, so a migration committed without its schema dump shows up as a diff.
+    # Runs the migrations image (db/Dockerfile) with the working tree's db/ mounted and the schema
+    # dump re-enabled.
     - name: Run database migrations
       run: |
-        docker run --rm --network host \
+        docker build -t "$MIGRATIONS_TAG" db
+        docker run --rm --network host --user 0 \
           -v "$PWD/db":/db \
           -e DATABASE_URL="postgres://postgres:admin@localhost:5432/todo?sslmode=disable" \
-          ghcr.io/amacneil/dbmate:2.39 up
+          -e DBMATE_NO_DUMP_SCHEMA=false \
+          "$MIGRATIONS_TAG" up
 
     - name: Setup Go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -208,6 +223,31 @@ jobs:
       if: always()
       with:
         sarif_file: trivy-results.sarif
+        category: trivy-service
+
+    - name: Build migrations image
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: db
+        push: false
+        load: true
+        tags: ${{ env.MIGRATIONS_TAG }}
+
+    - name: Scan migrations image
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      continue-on-error: true
+      with:
+        image-ref: ${{ env.MIGRATIONS_TAG }}
+        format: sarif
+        output: trivy-migrations.sarif
+        severity: HIGH,CRITICAL
+
+    - name: Upload migrations SARIF to GitHub Security tab
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      if: always()
+      with:
+        sarif_file: trivy-migrations.sarif
+        category: trivy-migrations
 
   required-pr-checks:
     if: ${{ always() && github.event_name == 'pull_request' }}
@@ -215,6 +255,7 @@ jobs:
     needs:
     - lint-yaml
     - lint-github-actions
+    - lint-image-pins
     - lint-api
     - lint-go
     - test

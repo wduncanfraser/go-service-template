@@ -13,6 +13,8 @@ Keep these identical in both repos. A change to one belongs in the other in the 
 | OpenAPI contracts | `contracts/` | `contracts/` |
 | Bundled spec | `api/openapi/todo.yaml` | `src/main/resources/openapi/todo.yaml` |
 | Migrations | `db/migrations/` | `db/migrations/` |
+| Migrations image | `db/Dockerfile` | `db/Dockerfile` |
+| Image pin drift check | `scripts/check-image-pins.sh` | `scripts/check-image-pins.sh` (only `COPIES` differs) |
 | Dev DB init | `db/dev/init-db.sh` | `db/dev/init-db.sh` |
 | Authorization model and provisioner | `fga/` | `fga/` |
 | k6 load test and generated client | `e2e/` (README differs only in the spec path) | `e2e/` |
@@ -57,6 +59,7 @@ These solve problems that only exist on the JVM stack:
 - **`-Dio.ktor.internal.disable.sfg=true` and `TracingLeakNettyTest`:** a Ktor/Netty ThreadLocal leak that merges
   traces. Go passes context explicitly. `TestRequestTracing` covers the same guarantee, that consecutive requests get
   separate traces.
-- **The Dependabot lockfile-regeneration workflow:** Dependabot updates `go.sum` itself.
+- **The Dependabot lockfile-regeneration workflow:** Dependabot updates `go.sum` itself. (In Kotlin that workflow
+  also runs `check-image-pins.sh --fix` on Dependabot image bumps; here a failing image bump is fixed by hand.)
 - **jOOQ codegen against a live database:** sqlc reads `db/migrations` directly. The CI `db-codegen` job still runs
   dbmate, to catch a migration committed without its `db/schema.sql` dump.
