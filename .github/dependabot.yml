@@ -27,6 +27,15 @@ updates:
       patterns:
       - "github.com/testcontainers/testcontainers-go*"
 - package-ecosystem: "docker"
+  directories:
+  - "/"
+  - "/fga/provision"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+- package-ecosystem: "docker-compose"
   directory: "/"
   schedule:
     interval: "weekly"

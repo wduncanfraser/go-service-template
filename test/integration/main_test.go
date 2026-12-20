@@ -47,6 +47,13 @@ const (
 	secondTestUser  = "test-user-id-2"
 )
 
+// Same images as compose.yaml; Dependabot updates compose.yaml but can't see these strings.
+const (
+	postgresImage = "postgres:18-alpine"
+	valkeyImage   = "valkey/valkey:8.1-alpine"
+	openfgaImage  = "openfga/openfga:v1.23.1"
+)
+
 // env is the shared infrastructure, started once for the package in TestMain.
 var env struct {
 	cfg        config.Config
@@ -88,7 +95,7 @@ func run(m *testing.M) (int, error) {
 }
 
 func startInfrastructure(ctx context.Context) error {
-	pg, err := tcpostgres.Run(ctx, "postgres:18-alpine",
+	pg, err := tcpostgres.Run(ctx, postgresImage,
 		tcpostgres.WithDatabase("todo"), tcpostgres.WithUsername("todo"), tcpostgres.WithPassword("todo"),
 		tcpostgres.BasicWaitStrategies(),
 	)
@@ -104,7 +111,7 @@ func startInfrastructure(ctx context.Context) error {
 		return err
 	}
 
-	vk, err := tcvalkey.Run(ctx, "valkey/valkey:8.1-alpine")
+	vk, err := tcvalkey.Run(ctx, valkeyImage)
 	env.terminates = append(env.terminates, func() { _ = testcontainers.TerminateContainer(vk) })
 	if err != nil {
 		return fmt.Errorf("start valkey: %w", err)
@@ -114,7 +121,7 @@ func startInfrastructure(ctx context.Context) error {
 		return err
 	}
 
-	fga, err := tcopenfga.Run(ctx, "openfga/openfga:latest")
+	fga, err := tcopenfga.Run(ctx, openfgaImage)
 	env.terminates = append(env.terminates, func() { _ = testcontainers.TerminateContainer(fga) })
 	if err != nil {
 		return fmt.Errorf("start openfga: %w", err)
