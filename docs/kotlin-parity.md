@@ -59,7 +59,7 @@ These solve problems that only exist on the JVM stack:
 - **`-Dio.ktor.internal.disable.sfg=true` and `TracingLeakNettyTest`:** a Ktor/Netty ThreadLocal leak that merges
   traces. Go passes context explicitly. `TestRequestTracing` covers the same guarantee, that consecutive requests get
   separate traces.
-- **The Dependabot lockfile-regeneration workflow:** Dependabot updates `go.sum` itself. (In Kotlin that workflow
-  also runs `check-image-pins.sh --fix` on Dependabot image bumps; here a failing image bump is fixed by hand.)
+- **Lockfile regeneration in the Dependabot fixups workflow:** Dependabot updates `go.sum` itself, so Go's
+  `dependabot-fixups.yml` only syncs image pins.
 - **jOOQ codegen against a live database:** sqlc reads `db/migrations` directly. The CI `db-codegen` job still runs
   dbmate, to catch a migration committed without its `db/schema.sql` dump.

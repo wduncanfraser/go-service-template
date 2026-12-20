@@ -278,8 +278,12 @@ passing. During the run:
 
 Container images are pinned in `compose.yaml` and the Dockerfiles, which Dependabot updates, and copied into the
 integration tests (`test/integration/main_test.go`) and the workflow's `services:`, which it can't see.
-`scripts/check-image-pins.sh` fails CI (`lint-image-pins`) when a copy's tag differs. When a Dependabot image bump
-fails it, run `scripts/check-image-pins.sh --fix` on the PR branch and push, so CI tests the new image.
+`scripts/check-image-pins.sh` fails CI (`lint-image-pins`) when a copy's tag differs. On Dependabot PRs,
+`.github/workflows/dependabot-fixups.yml` runs it with `--fix` and pushes the result to the PR branch, so CI tests the
+new image. It pushes with a token stored as the Dependabot secret `DEPENDABOT_PUSH_TOKEN` (Settings → Secrets and
+variables → Dependabot; a fine-grained token with **Contents: read and write** on this repo), because a push made with
+the default `GITHUB_TOKEN` doesn't re-run CI. Without the secret the workflow skips with a warning; run
+`scripts/check-image-pins.sh --fix` on the PR branch and push instead.
 
 ## API Behavior
 

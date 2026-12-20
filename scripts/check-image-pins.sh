@@ -4,7 +4,7 @@
 # Dependabot updates the tags in compose.yaml and Dockerfiles (the "tracked" files), but not the
 # copies in integration-test code or in workflow `services:`, which have to be pinned separately.
 # This script fails when a copy differs from its tracked tag. With --fix, it rewrites the copies to
-# match instead.
+# match instead (the Dependabot workflow runs it that way on Dependabot PRs).
 #
 # Usage: scripts/check-image-pins.sh [--fix]
 set -euo pipefail
