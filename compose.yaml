@@ -32,7 +32,7 @@ services:
 
   # One-shot: create/upgrade OpenFGA's schema in the openfga database. Idempotent, safe every up.
   openfga-migrate:
-    image: openfga/openfga:latest
+    image: openfga/openfga:v1.23.1
     command: migrate
     environment:
       OPENFGA_DATASTORE_ENGINE: postgres
@@ -44,7 +44,7 @@ services:
         condition: service_healthy
 
   openfga:
-    image: openfga/openfga:latest
+    image: openfga/openfga:v1.23.1
     command: run
     restart: unless-stopped
     # Persist to the shared Postgres instance (openfga database) so stores/models/tuples survive
@@ -79,7 +79,7 @@ services:
         condition: service_healthy
 
   dbmate:
-    image: ghcr.io/amacneil/dbmate:2.30
+    image: ghcr.io/amacneil/dbmate:2.39
     command: --wait --wait-timeout 10s migrate --strict --verbose
     environment:
       DATABASE_URL: postgresql://db:5432/todo?sslmode=disable
