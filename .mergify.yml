@@ -31,4 +31,12 @@ merge_protections_settings:
   # auto-queue once CI is green.
   auto_merge_conditions:
   - author=dependabot[bot]
+  # Fail closed: a PR auto-queues only when Dependabot states a patch or minor
+  # update. Some ecosystems (docker-compose) omit update-type entirely, and a
+  # missing value would pass the != check alone. On a grouped PR, `=` matches if
+  # any update is patch/minor, so the != line is still needed to exclude groups
+  # that contain a major.
+  - or:
+    - dependabot-update-type=version-update:semver-patch
+    - dependabot-update-type=version-update:semver-minor
   - dependabot-update-type!=version-update:semver-major
