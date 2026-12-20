@@ -195,12 +195,12 @@ jobs:
         - image: service
           context: .
           tag: go-service-template:latest
-          # Matches the category main has always uploaded under, so existing alerts carry over.
-          sarif-category: .github/workflows/delivery.yml:docker-build
+          # Code scanning categories follow trivy/<image>, the same in every template.
+          sarif-category: trivy/service
         - image: migrations
           context: db
           tag: go-service-template-migrations:latest
-          sarif-category: .github/workflows/delivery.yml:docker-build/migrations
+          sarif-category: trivy/migrations
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
