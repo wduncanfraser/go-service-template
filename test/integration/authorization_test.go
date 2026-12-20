@@ -1,0 +1,85 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
+)
+
+func newAuthz(t *testing.T) *authorization.OpenFGAService {
+	t.Helper()
+	svc, err := authorization.NewOpenFGAService(context.Background(), env.cfg.OpenFGA, http.DefaultClient,
+		noop.NewTracerProvider().Tracer(""), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, err)
+	return svc
+}
+
+func TestCheckDistinguishesNotFoundFromForbidden(t *testing.T) {
+	ctx := context.Background()
+	authz := newAuthz(t)
+	list := authorization.TodoList{ID: uuid.New()}
+	owner, viewer, stranger := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	require.NoError(t, authz.WriteTuples(ctx,
+		authorization.UserRelation{UserID: owner, Relation: authorization.RelationOwner, Resource: list},
+		authorization.UserRelation{UserID: viewer, Relation: authorization.RelationViewer, Resource: list},
+	))
+
+	assert.NoError(t, authz.Check(ctx, owner, authorization.CanDelete, list))
+	assert.NoError(t, authz.Check(ctx, viewer, authorization.CanRead, list))
+
+	var forbidden *authorization.ForbiddenError
+	require.ErrorAs(t, authz.Check(ctx, viewer, authorization.CanWrite, list), &forbidden)
+	assert.Equal(t, authorization.CanWrite, forbidden.Permission)
+
+	assert.ErrorIs(t, authz.Check(ctx, stranger, authorization.CanWrite, list), authorization.ErrNotFound)
+	assert.ErrorIs(t, authz.Check(ctx, stranger, authorization.CanRead, list), authorization.ErrNotFound)
+
+	todo := authorization.Todo{ID: uuid.New(), ListID: list.ID}
+	require.NoError(t, authz.WriteTuples(ctx, authorization.ResourceRelation{
+		Child: todo, Relation: authorization.RelationParentList, Parent: list,
+	}))
+	assert.NoError(t, authz.Check(ctx, viewer, authorization.CanRead, todo), "todos inherit from their list")
+
+	ids, err := authz.ListResourceIDs(ctx, viewer, authorization.CanRead, authorization.TypeTodoList)
+	require.NoError(t, err)
+	assert.Equal(t, []uuid.UUID{list.ID}, ids)
+}
+
+// TestDeleteAllTuplesForChunks deletes more tuples than one OpenFGA write accepts, which exercises
+// the chunked, non-transactional path and its per-chunk failure check.
+func TestDeleteAllTuplesForChunks(t *testing.T) {
+	ctx := context.Background()
+	authz := newAuthz(t)
+	list := authorization.TodoList{ID: uuid.New()}
+	require.NoError(t, authz.WriteTuples(ctx,
+		authorization.UserRelation{UserID: uuid.NewString(), Relation: authorization.RelationOwner, Resource: list}))
+
+	const children = 150
+	for batch := 0; batch < children; batch += 50 {
+		links := make([]authorization.Tuple, 50)
+		for i := range links {
+			links[i] = authorization.ResourceRelation{
+				Child: authorization.Todo{ID: uuid.New(), ListID: list.ID}, Relation: authorization.RelationParentList, Parent: list,
+			}
+		}
+		require.NoError(t, authz.WriteTuples(ctx, links...))
+	}
+	require.Len(t, fgaTuples(t, "todo:", "todo_list:"+list.ID.String(), "parent_list"), children)
+
+	require.NoError(t, authz.DeleteAllTuplesFor(ctx, list))
+	assert.Empty(t, fgaTuples(t, "todo:", "todo_list:"+list.ID.String(), "parent_list"))
+	assert.Empty(t, fgaTuples(t, "todo_list:"+list.ID.String(), "", ""))
+
+	require.NoError(t, authz.DeleteAllTuplesFor(ctx, list), "idempotent")
+}

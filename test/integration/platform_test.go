@@ -1,0 +1,152 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/repository"
+	"github.com/wduncanfraser/go-service-template/internal/gen/db"
+	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+)
+
+func TestInTxRollsBackOnError(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	id := uuid.New()
+	sentinel := errors.New("abort")
+
+	_, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (struct{}, error) {
+		_, err := db.New(tx).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "rolled back", CreatedByUserID: "u"})
+		require.NoError(t, err)
+		return struct{}{}, sentinel
+	})
+	require.ErrorIs(t, err, sentinel)
+
+	_, err = db.New(env.app.Pool).GetTodoList(ctx, id)
+	assert.ErrorIs(t, repository.Wrap(err), repository.ErrNotFound)
+}
+
+func TestRepositoryErrorClassification(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+
+	_, err := db.New(env.app.Pool).UpsertTodo(ctx, db.UpsertTodoParams{
+		ID: uuid.New(), Name: "orphan", TodoListID: uuid.New(), CreatedByUserID: "u",
+	})
+	assert.ErrorIs(t, repository.Wrap(err), repository.ErrConstraintViolation, "foreign key violation")
+
+	assert.ErrorIs(t, repository.ExpectOne(db.New(env.app.Pool).DeleteTodoList(ctx, uuid.New())), repository.ErrNotFound)
+}
+
+func TestLockTimeout(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	id := uuid.New()
+	_, err := db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "locked", CreatedByUserID: "u"})
+	require.NoError(t, err)
+
+	holder, err := env.app.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback(ctx) }()
+	_, err = db.New(holder).GetTodoListForUpdate(ctx, id)
+	require.NoError(t, err)
+
+	_, err = database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
+		require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
+		row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
+		return row, repository.Wrap(err)
+	})
+	assert.ErrorIs(t, err, repository.ErrLockTimeout)
+}
+
+// TestRequestTracing checks that database, Valkey and OpenFGA spans nest under the request's server
+// span, and that consecutive requests get separate traces (the bug the Kotlin template guards
+// against with TracingLeakNettyTest).
+func TestRequestTracing(t *testing.T) {
+	resetDB(t)
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	traced, err := newApp(context.Background(), tp)
+	require.NoError(t, err)
+	srv := httptest.NewServer(traced.Handler)
+	t.Cleanup(func() {
+		srv.Close()
+		_ = traced.Close(context.Background())
+	})
+
+	c := newClient(t, defaultTestUser)
+	request := func() {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/todo-lists", nil)
+		require.NoError(t, err)
+		req.Header.Set("Cookie", c.cookie)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+	}
+	request()
+	request()
+
+	var servers []sdktrace.ReadOnlySpan
+	for _, s := range recorder.Ended() {
+		if s.Name() == "GET /api/v1/todo-lists" {
+			servers = append(servers, s)
+		}
+	}
+	require.Len(t, servers, 2, "one server span per request, named by route")
+	assert.NotEqual(t, servers[0].SpanContext().TraceID(), servers[1].SpanContext().TraceID())
+
+	traceID := servers[0].SpanContext().TraceID()
+	var sawFGA, sawDB, sawValkey bool
+	for _, s := range recorder.Ended() {
+		if s.SpanContext().TraceID() != traceID {
+			continue
+		}
+		name := s.Name()
+		sawFGA = sawFGA || name == "openfga.listObjects"
+		sawValkey = sawValkey || strings.EqualFold(name, "get")
+		for _, attr := range s.Attributes() {
+			if attr.Key == "db.system.name" || attr.Key == "db.system" {
+				sawDB = sawDB || attr.Value.AsString() == "postgresql"
+			}
+		}
+	}
+	assert.True(t, sawFGA, "openfga span in request trace")
+	assert.True(t, sawDB, "postgres span in request trace")
+	assert.True(t, sawValkey, "valkey span in request trace")
+}
+
+func TestHealthAndMetrics(t *testing.T) {
+	resp, err := http.Get(env.server.URL + "/health")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	// Make one API call so HTTP server metrics exist.
+	newClient(t, defaultTestUser).do(http.MethodGet, "/todos", nil, nil)
+
+	resp, err = http.Get(env.server.URL + "/metrics")
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	for _, metric := range []string{"http_server_request_duration_seconds", "pgxpool_total_connections", "db_client_operation_duration_seconds", "go_goroutines"} {
+		assert.Contains(t, string(body), metric)
+	}
+}

@@ -1,0 +1,87 @@
+---
+# golangci-lint v2. The Go counterpart of the Kotlin template's config/detekt.yml.
+version: "2"
+
+run:
+  build-tags:
+  - integration
+
+linters:
+  default: standard  # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+  - bodyclose
+  - copyloopvar
+  - depguard
+  - errname
+  - errorlint
+  - exhaustive
+  - gocritic
+  - gosec
+  - lll
+  - misspell
+  - nilerr
+  - noctx
+  - nolintlint
+  - revive
+  - unconvert
+  - unparam
+  - wrapcheck
+  settings:
+    lll:
+      line-length: 120
+    revive:
+      rules:
+      - name: argument-limit
+        arguments: [6]  # ctx plus 5, mirroring detekt's 5-parameter limit
+      - name: exported
+      - name: package-comments
+      - name: var-naming
+      - name: receiver-naming
+      - name: indent-error-flow
+      - name: early-return
+      - name: unused-receiver
+        disabled: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    wrapcheck:
+      # Errors from these already carry context, or are deliberately passed through unwrapped so
+      # callers can match them with errors.Is/As.
+      ignore-package-globs:
+      - github.com/wduncanfraser/go-service-template/*
+    depguard:
+      rules:
+        layering:
+          # Lower layers never reach up into features, the HTTP app, or generated API types.
+          files:
+          - "**/internal/core/repository/**"
+          - "**/internal/core/validation/**"
+          - "**/internal/core/domain/**"
+          - "**/internal/platform/**"
+          deny:
+          - pkg: github.com/wduncanfraser/go-service-template/internal/todo
+            desc: core and platform packages must not depend on feature modules
+          - pkg: github.com/wduncanfraser/go-service-template/internal/todolist
+            desc: core and platform packages must not depend on feature modules
+          - pkg: github.com/wduncanfraser/go-service-template/internal/app
+            desc: core and platform packages must not depend on the app wiring
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: strict
+    presets:
+    - std-error-handling
+    rules:
+    - path: _test\.go
+      linters: [gosec, wrapcheck, noctx, bodyclose, lll, revive]
+
+formatters:
+  enable:
+  - gofumpt
+  - goimports
+  settings:
+    goimports:
+      local-prefixes:
+      - github.com/wduncanfraser/go-service-template
+  exclusions:
+    generated: strict

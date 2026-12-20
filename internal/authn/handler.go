@@ -1,0 +1,231 @@
+package authn
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/wduncanfraser/go-service-template/internal/config"
+	"github.com/wduncanfraser/go-service-template/internal/core/api"
+)
+
+const (
+	stateCookieName = "oauth_state"
+	stateTTL        = 10 * time.Minute
+	stateBytes      = 32
+	loginPath       = "/login"
+)
+
+// Authenticator owns the session cookie: it serves the login/callback/logout/sessions routes and
+// provides RequireSession for protected routes.
+type Authenticator struct {
+	cookieName    string
+	postLoginURL  string
+	secureCookies bool
+	signer        Signer
+	store         *SessionStore
+	provider      *DiscordProvider
+	errors        api.ErrorWriter
+	logger        *slog.Logger
+	now           func() time.Time
+}
+
+// NewAuthenticator wires the authenticator. Cookies are marked Secure when the OAuth callback is
+// served over https.
+func NewAuthenticator(
+	cfg config.Authentication,
+	signer Signer,
+	store *SessionStore,
+	provider *DiscordProvider,
+	logger *slog.Logger,
+) *Authenticator {
+	return &Authenticator{
+		cookieName:    cfg.SessionCookieName,
+		postLoginURL:  cfg.OAuth.PostLoginRedirectURL,
+		secureCookies: strings.HasPrefix(cfg.OAuth.CallbackURL, "https://"),
+		signer:        signer,
+		store:         store,
+		provider:      provider,
+		errors:        api.ErrorWriter{Logger: logger},
+		logger:        logger,
+		now:           time.Now,
+	}
+}
+
+// RegisterRoutes adds GET /login, /callback, /logout and /sessions to mux.
+func (a *Authenticator) RegisterRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /login", a.login)
+	mux.HandleFunc("GET /callback", a.callback)
+	mux.HandleFunc("GET /logout", a.logout)
+	mux.Handle("GET /sessions", a.RequireSession(http.HandlerFunc(a.sessions)))
+}
+
+// RequireSession lets a request through only with a valid session, which it puts on the request
+// context; anything else is redirected to /login. A session close to expiry is refreshed first, and
+// if the refresh fails the user has to sign in again.
+func (a *Authenticator) RequireSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session, ok := a.validSession(r)
+		if !ok {
+			http.Redirect(w, r, loginPath, http.StatusFound)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(WithSession(r.Context(), session)))
+	})
+}
+
+func (a *Authenticator) validSession(r *http.Request) (UserSession, bool) {
+	ctx := r.Context()
+	cookie, err := r.Cookie(a.cookieName)
+	if err != nil {
+		return UserSession{}, false
+	}
+	id, ok := a.signer.Verify(cookie.Value)
+	if !ok {
+		return UserSession{}, false
+	}
+	session, err := a.store.Read(ctx, id)
+	if err != nil {
+		if !errors.Is(err, ErrSessionNotFound) {
+			a.logger.ErrorContext(ctx, "read session failed", slog.Any("error", err))
+		}
+		return UserSession{}, false
+	}
+	if !session.ExpiredOrExpiringSoon(a.now()) {
+		return session, true
+	}
+	if session.RefreshToken == nil {
+		return UserSession{}, false
+	}
+	refreshed, err := a.provider.Refresh(ctx, session)
+	if err != nil {
+		a.logger.WarnContext(ctx, "token refresh failed, re-authentication required",
+			slog.String("user_id", session.UserID), slog.Any("error", err))
+		return UserSession{}, false
+	}
+	if err := a.store.Write(ctx, id, refreshed); err != nil {
+		a.logger.ErrorContext(ctx, "store refreshed session failed", slog.Any("error", err))
+		return UserSession{}, false
+	}
+	return refreshed, true
+}
+
+// login starts the OAuth flow. The state value is bound to this browser by a short-lived cookie and
+// checked on the callback, which stops login CSRF.
+func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
+	state := randomToken()
+	// Secure is set from config: true whenever the service is reached over https.
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // see above
+		Name:     stateCookieName,
+		Value:    state,
+		Path:     "/",
+		MaxAge:   int(stateTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   a.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, a.provider.AuthCodeURL(state), http.StatusFound)
+}
+
+func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
+	stateCookie, err := r.Cookie(stateCookieName)
+	if err != nil || stateCookie.Value == "" || stateCookie.Value != r.URL.Query().Get("state") {
+		a.oauthFailed(w, r, errors.New("oauth state missing or mismatched"))
+		return
+	}
+	a.clearCookie(w, stateCookieName)
+
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		a.oauthFailed(w, r, errors.New("oauth callback has no code"))
+		return
+	}
+	session, err := a.provider.Exchange(r.Context(), code)
+	if err != nil {
+		a.oauthFailed(w, r, err)
+		return
+	}
+	id := newSessionID()
+	if err := a.store.Write(r.Context(), id, session); err != nil {
+		a.errors.WriteError(w, r, err)
+		return
+	}
+	// Secure is set from config: true whenever the service is reached over https.
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // see above
+		Name:     a.cookieName,
+		Value:    a.signer.Sign(id),
+		Path:     "/",
+		Expires:  session.Expiration,
+		HttpOnly: true,
+		Secure:   a.secureCookies,
+		SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, a.postLoginURL, http.StatusFound)
+}
+
+func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(a.cookieName); err == nil {
+		if id, ok := a.signer.Verify(cookie.Value); ok {
+			if err := a.store.Invalidate(r.Context(), id); err != nil {
+				a.logger.ErrorContext(r.Context(), "invalidate session failed", slog.Any("error", err))
+			}
+		}
+	}
+	a.clearCookie(w, a.cookieName)
+	http.Redirect(w, r, loginPath, http.StatusFound)
+}
+
+// sessionSummary is what /sessions returns: when each of the user's sessions expires. Unlike the
+// Kotlin template, it never sends access or refresh tokens to the browser.
+type sessionSummary struct {
+	UserID     string    `json:"userId"`
+	Expiration time.Time `json:"expiration"`
+}
+
+func (a *Authenticator) sessions(w http.ResponseWriter, r *http.Request) {
+	userID, err := RequireUserID(r.Context())
+	if err != nil {
+		a.errors.WriteError(w, r, err)
+		return
+	}
+	sessions, err := a.store.ListByUser(r.Context(), userID)
+	if err != nil {
+		a.errors.WriteError(w, r, err)
+		return
+	}
+	out := make([]sessionSummary, len(sessions))
+	for i, s := range sessions {
+		out[i] = sessionSummary{UserID: s.UserID, Expiration: s.Expiration}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (a *Authenticator) oauthFailed(w http.ResponseWriter, r *http.Request, err error) {
+	a.logger.WarnContext(r.Context(), "oauth processing failed", slog.Any("error", err))
+	a.errors.WriteError(w, r, &api.Error{
+		Type:   api.TypeUnauthorized,
+		Status: http.StatusUnauthorized,
+		Detail: api.MessageUnauthorized,
+		Cause:  err,
+	})
+}
+
+func (a *Authenticator) clearCookie(w http.ResponseWriter, name string) {
+	// Secure is set from config: true whenever the service is reached over https.
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // see above
+		Name: name, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: a.secureCookies, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func randomToken() string {
+	b := make([]byte, stateBytes)
+	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
+	return hex.EncodeToString(b)
+}

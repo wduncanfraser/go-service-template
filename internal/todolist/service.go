@@ -1,0 +1,116 @@
+package todolist
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
+	"github.com/wduncanfraser/go-service-template/internal/core/domain"
+	"github.com/wduncanfraser/go-service-template/internal/core/repository"
+	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+)
+
+// NotFoundError means the list doesn't exist or the user can't see it.
+type NotFoundError struct{ ID uuid.UUID }
+
+func (e *NotFoundError) Error() string { return fmt.Sprintf("todo list %s not found", e.ID) }
+
+// Service owns todo-list business logic and authorization.
+//
+// Errors: *NotFoundError, *authorization.ForbiddenError, validation.Errors, or (wrapped) anything
+// else, which callers treat as unexpected.
+//
+// Authorization checks run before the transaction opens, so a pooled database connection is never
+// held across an OpenFGA round trip. Tuple writes and deletes run inside the transaction, so a failed
+// tuple write rolls the row change back: a list is never committed without its owner tuple.
+type Service struct {
+	db    database.DB
+	repo  *Repository
+	authz authorization.Service
+}
+
+// NewService returns a Service.
+func NewService(db database.DB, repo *Repository, authz authorization.Service) *Service {
+	return &Service{db: db, repo: repo, authz: authz}
+}
+
+// List returns the page of lists the user can read, including lists shared with them. The
+// transaction only gives the count and page queries one consistent snapshot.
+func (s *Service) List(ctx context.Context, userID string, pageSize, page int) (domain.Page[TodoList], error) {
+	ids, err := s.authz.ListResourceIDs(ctx, userID, authorization.CanRead, authorization.TypeTodoList)
+	if err != nil {
+		return domain.Page[TodoList]{}, err
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (domain.Page[TodoList], error) {
+		return s.repo.ListByIDs(ctx, tx, ids, pageSize, page)
+	})
+}
+
+// Get returns a list the user can read.
+func (s *Service) Get(ctx context.Context, userID string, id uuid.UUID) (TodoList, error) {
+	notFound := &NotFoundError{ID: id}
+	if err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.TodoList{ID: id}); err != nil {
+		return TodoList{}, authorization.ReplaceNotFound(err, notFound)
+	}
+	list, err := s.repo.Get(ctx, s.db, id, false)
+	return list, repository.ReplaceNotFound(err, notFound)
+}
+
+// Create creates a list owned by the user.
+func (s *Service) Create(ctx context.Context, userID string, in ForCreate) (TodoList, error) {
+	if err := in.Validate(); err != nil {
+		return TodoList{}, err
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, error) {
+		saved, err := s.repo.Upsert(ctx, tx, in.toSave(userID))
+		if err != nil {
+			return TodoList{}, err
+		}
+		owner := authorization.UserRelation{
+			UserID: userID, Relation: authorization.RelationOwner, Resource: authorization.TodoList{ID: saved.ID},
+		}
+		if err := s.authz.WriteTuples(ctx, owner); err != nil {
+			return TodoList{}, err
+		}
+		return saved, nil
+	})
+}
+
+// Update renames a list or changes its description. Requires can_write.
+func (s *Service) Update(ctx context.Context, userID string, in ForUpdate) (TodoList, error) {
+	if err := in.Validate(); err != nil {
+		return TodoList{}, err
+	}
+	notFound := &NotFoundError{ID: in.ID}
+	if err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: in.ID}); err != nil {
+		return TodoList{}, authorization.ReplaceNotFound(err, notFound)
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, error) {
+		current, err := s.repo.Get(ctx, tx, in.ID, true)
+		if err != nil {
+			return TodoList{}, repository.ReplaceNotFound(err, notFound)
+		}
+		return s.repo.Upsert(ctx, tx, current.toSave().apply(in))
+	})
+}
+
+// Delete deletes a list, its todos (by cascade) and every tuple involving it: its owner/editor/viewer
+// relations and its todos' parent_list links. A tuple-cleanup failure rolls the row delete back.
+// Requires can_delete.
+func (s *Service) Delete(ctx context.Context, userID string, id uuid.UUID) error {
+	notFound := &NotFoundError{ID: id}
+	resource := authorization.TodoList{ID: id}
+	if err := s.authz.Check(ctx, userID, authorization.CanDelete, resource); err != nil {
+		return authorization.ReplaceNotFound(err, notFound)
+	}
+	_, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
+		if err := s.repo.Delete(ctx, tx, id); err != nil {
+			return struct{}{}, repository.ReplaceNotFound(err, notFound)
+		}
+		return struct{}{}, s.authz.DeleteAllTuplesFor(ctx, resource)
+	})
+	return err
+}

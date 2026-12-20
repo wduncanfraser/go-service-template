@@ -1,0 +1,151 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build & Test Commands
+
+```bash
+make build             # go build ./... + bin/server
+make test              # unit tests (-race)
+make test-integration  # integration tests (requires Docker; Testcontainers: Postgres, Valkey, OpenFGA)
+make cover             # unit + integration with coverage.out
+make lint              # golangci-lint v2 (config: .golangci.yml)
+make lint-fix          # auto-fix + gofumpt/goimports formatting
+make generate-api      # oapi-codegen: api/openapi/todo.yaml → internal/gen/api
+make generate-db       # sqlc: db/migrations + db/queries → internal/gen/db (no DB needed)
+make contracts-lint    # lint OpenAPI contracts (Docker)
+make contracts-build   # bundle contracts/ → api/openapi/todo.yaml (Docker)
+make run               # run locally (start dependencies first)
+go test ./internal/todo -run TestApplyCompletion                              # single unit test
+go test -tags integration -count=1 ./test/integration -run TestSharing        # single integration test
+```
+
+Tools (oapi-codegen, sqlc, golangci-lint) are pinned in `tools/go.mod` and invoked as
+`go tool -modfile=tools/go.mod <tool>`. Do not install them globally or add them to the root `go.mod`.
+
+## Running Locally
+
+```bash
+docker compose up db valkey dbmate openfga-migrate openfga fga-provision
+make run
+```
+
+Or `docker compose up` for the full stack. App on `http://localhost:8080`, Swagger UI at `/swagger`.
+
+## Relationship to ktor-koin-template
+
+This template serves the identical API on the identical DB schema as its Kotlin sibling. `docs/kotlin-parity.md`
+lists what is shared (contracts, migrations, `fga/`, `e2e/`, env vars, Valkey session layout) and the deliberate
+behavioral differences. Keep shared files byte-identical. If you change behavior covered there, update that file.
+Don't introduce new differences casually.
+
+## Architecture
+
+Plain `net/http` + oapi-codegen strict server + pgx/sqlc + OpenFGA + Valkey. No DI framework: everything is
+constructed in `internal/app/app.go`.
+
+### Code Generation (never edit `internal/gen/` or `api/openapi/todo.yaml`)
+
+- **API.** The source is the multi-file spec in `contracts/todo/`. Run `make contracts-build` (rebundles) and then
+  `make generate-api`. This generates `genapi.StrictServerInterface`, the request/response objects, and the models.
+- **DB.** Queries live in `db/queries/*.sql`, annotated for sqlc (`-- name: X :one|:many|:exec|:execrows`), and the
+  schema comes from `db/migrations`. Run `make generate-db`.
+- CI fails on generated-code drift, so commit the regenerated output.
+
+### Layered feature modules (`internal/todolist`, `internal/todo`)
+
+- **`handler.go`**: implements that feature's operations of `genapi.StrictServerInterface`.
+  - It maps contract types to domain types.
+  - Path ids are parsed with `api.ParseID`; a malformed UUID returns 404.
+  - It returns `mapError(err)`, which converts service errors into `*api.Error`.
+  - Handlers are composed into one server by embedding in `internal/app/router.go` (`apiServer`). Add new feature
+    handlers there.
+- **`service.go`**: business logic.
+  - Validate input, then `authz.Check`, *before* opening a transaction.
+  - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, error) {...})`.
+  - Tuple writes and deletes (`authz.WriteTuples` / `DeleteTuples` / `DeleteAllTuplesFor`) go **inside** the
+    transaction, so a failure rolls back the DB change.
+  - Updates do `Get(..., forUpdate=true)` after `repository.SetLocalLockTimeout`.
+- **`repository.go`**: takes `db.DBTX` (pool or tx) per call.
+  - Use sqlc for fixed queries, and squirrel (`sq.StatementBuilder.PlaceholderFormat(sq.Dollar)`) for dynamic
+    filters and sorting.
+  - Scan squirrel results into sqlc row structs with `pgx.RowToStructByName`.
+  - Share one `sq.Sqlizer` between the count and page queries.
+  - Wrap every DB error with `repository.Wrap`.
+  - Use `repository.ExpectOne` for `:execrows` results.
+- **`domain.go` / `validation.go`**: domain types, apply/update rules, and `validation.Validator` rules. Shared rules
+  such as `validation.ItemName()` live in `internal/core/validation`.
+
+### Errors
+
+Errors follow idiomatic `(T, error)`; nothing panics for control flow.
+
+- **Repository** returns sentinels: `repository.ErrNotFound`, `ErrConstraintViolation`, `ErrLockTimeout`.
+- **Authorization** returns:
+  - `authorization.ErrNotFound`, meaning no access at all (→ 404);
+  - `*authorization.ForbiddenError`, meaning the user can read but lacks the permission (→ 403);
+  - `ErrCheckFailed` / `ErrWriteFailed`, which are infrastructure failures and become 500s.
+- **Features** define `*NotFoundError` types. Validation failures are `validation.Errors` (→ 422).
+- **`api.ErrorWriter`** renders RFC 9457 Problem Details for handler errors, spec-validation failures (400) and
+  panics. Anything that isn't an `*api.Error` becomes a generic 500, and its cause is logged, never returned.
+- Use `errors.Is` / `errors.As`. golangci-lint's `errorlint` enforces this.
+
+### Request pipeline (`internal/app/router.go`), outermost first
+
+1. `otelhttp` (server span)
+2. `RequestID`
+3. `Recover`
+4. `AccessLog`
+5. CORS
+6. Route tracking
+7. For `/api/v1/*` only: `authn.RequireSession` (302 to /login, refreshes sessions near expiry), then the kin-openapi
+   request validator, then the generated strict handler
+
+The authn routes, `/health`, `/metrics` and `/swagger` are mounted outside `/api/v1`.
+
+### Authorization (OpenFGA / ReBAC)
+
+`fga/authorization-model.fga` is the source of truth. Relations are assigned on `todo_list`, and `todo` inherits them
+via `parent_list`.
+
+- `internal/core/authorization`:
+  - `Service` interface, implemented by `OpenFGAService`;
+  - sealed `Resource` (`TodoList`, `Todo`) and `ResourceType`;
+  - `Permission` (`CommonPermission`: `CanRead`/`CanWrite`/`CanDelete`);
+  - `Tuple` (`UserRelation`, `ResourceRelation`).
+- `DeleteAllTuplesFor` deletes structural child links first and direct relations last. It deletes in chunks of 100
+  and checks per-tuple statuses, because the SDK doesn't surface non-transactional chunk errors.
+- `deleteTodo` deletes only the todo's `parent_list` tuple. If per-todo relations are ever added to the model, switch
+  it to `DeleteAllTuplesFor`.
+
+### Observability
+
+- Use `internal/platform/telemetry`. Providers are injected and **not** set as OTel globals; pass `tel.TracerProvider`
+  / `tel.MeterProvider` explicitly to new instrumentation.
+- Export is configured by `OTEL_*` env vars through autoexport, and is off unless `OTEL_TRACES_EXPORTER` is set.
+- Logging uses `slog` with context. Always log through `logger.*Context(ctx, ...)` so `request_id`/`trace_id` are
+  attached.
+
+### Testing
+
+- **Unit tests** sit next to the code and use testify (`assert` / `require`). Use the table-driven style where there
+  are several cases.
+- **Integration tests** are in `test/integration` (`//go:build integration`):
+  - shared containers and the app are started in `TestMain`;
+  - call `resetDB(t)` at the start of each test;
+  - use `newClient(t, userID)` for an authenticated client (redirects aren't followed);
+  - use `fgaTuples` / `grant` for OpenFGA assertions and setup;
+  - use `newApp(ctx, tp)` when a test needs its own tracer provider.
+
+### Database Migrations
+
+dbmate: create with `dbmate new <name>`, apply with `dbmate up` (this re-dumps `db/schema.sql`). Then run
+`make generate-db`.
+
+## Style
+
+- Max line length 120 (lll). gofumpt + goimports, with the local prefix `github.com/wduncanfraser/go-service-template`.
+- At most 5 parameters besides `ctx` (revive `argument-limit`).
+- `//nolint` must name the linter and give a reason (nolintlint).
+- `internal/core` and `internal/platform` must not import feature modules or `internal/app` (depguard).
+- Exported identifiers get doc comments.

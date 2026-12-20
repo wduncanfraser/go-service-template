@@ -1,0 +1,140 @@
+// Package app wires the service together: it builds every dependency explicitly (the Go
+// counterpart of the Kotlin template's Koin modules), mounts the routes and runs the HTTP server.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/wduncanfraser/go-service-template/internal/authn"
+	"github.com/wduncanfraser/go-service-template/internal/config"
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
+	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
+	"github.com/wduncanfraser/go-service-template/internal/platform/valkey"
+	"github.com/wduncanfraser/go-service-template/internal/todo"
+	"github.com/wduncanfraser/go-service-template/internal/todolist"
+)
+
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 120 * time.Second
+)
+
+// App is the assembled service.
+type App struct {
+	Handler   http.Handler
+	Pool      *pgxpool.Pool
+	Valkey    *redis.Client
+	Telemetry *telemetry.Telemetry
+	logger    *slog.Logger
+	cfg       config.Config
+}
+
+// New builds the service: connects to Postgres, Valkey and OpenFGA (failing fast if any is
+// unreachable) and assembles the HTTP handler. tel is passed in so tests can supply in-memory
+// providers; production builds it with telemetry.New.
+func New(ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger) (*App, error) {
+	signingKey, err := cfg.Authentication.SigningKey()
+	if err != nil {
+		return nil, err
+	}
+
+	pool, err := database.NewPool(ctx, cfg.Database, tel)
+	if err != nil {
+		return nil, err
+	}
+	rdb, err := valkey.NewClient(ctx, cfg.Redis, tel)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	httpClient := httpx.NewClient(tel)
+	authz, err := authorization.NewOpenFGAService(ctx, cfg.OpenFGA, httpClient, tel.Tracer(), logger)
+	if err != nil {
+		pool.Close()
+		_ = rdb.Close()
+		return nil, err
+	}
+
+	authenticator := authn.NewAuthenticator(
+		cfg.Authentication,
+		authn.NewSigner(signingKey),
+		authn.NewSessionStore(rdb),
+		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient),
+		logger,
+	)
+	todoSvc := todo.NewService(pool, todo.NewRepository(), authz)
+	todoListSvc := todolist.NewService(pool, todolist.NewRepository(), authz)
+
+	handler, err := newRouter(routerDeps{
+		cfg:           cfg,
+		logger:        logger,
+		telemetry:     tel,
+		pool:          pool,
+		valkey:        rdb,
+		authenticator: authenticator,
+		api: apiServer{
+			todoListHandler: todolist.NewHandler(todoListSvc),
+			todoHandler:     todo.NewHandler(todoSvc),
+		},
+	})
+	if err != nil {
+		pool.Close()
+		_ = rdb.Close()
+		return nil, err
+	}
+
+	return &App{Handler: handler, Pool: pool, Valkey: rdb, Telemetry: tel, logger: logger, cfg: cfg}, nil
+}
+
+// Run serves HTTP until ctx is cancelled, then shuts down gracefully: in-flight requests get
+// Server.ShutdownTimeout to finish before connections are closed.
+func (a *App) Run(ctx context.Context) error {
+	srv := &http.Server{
+		Addr:              net.JoinHostPort("", strconv.Itoa(a.cfg.Server.Port)),
+		Handler:           a.Handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		a.logger.InfoContext(ctx, "listening", slog.String("addr", srv.Addr))
+		errCh <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errCh:
+		return fmt.Errorf("http server: %w", err)
+	case <-ctx.Done():
+	}
+
+	a.logger.InfoContext(ctx, "shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.Server.ShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("graceful shutdown: %w", err)
+	}
+	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("http server: %w", err)
+	}
+	return nil
+}
+
+// Close releases connections and flushes telemetry.
+func (a *App) Close(ctx context.Context) error {
+	a.Pool.Close()
+	return errors.Join(a.Valkey.Close(), a.Telemetry.Shutdown(ctx))
+}

@@ -1,0 +1,30 @@
+# Only what `go build ./cmd/server` needs is sent to the build context.
+.git/
+.github/
+.claude/
+.idea/
+.vscode/
+bin/
+coverage.out
+.env
+
+compose.yaml
+Makefile
+README.md
+CLAUDE.md
+codecov.yml
+redocly.yaml
+.yamlfmt.yaml
+.yamllint.yml
+.golangci.yml
+oapi-codegen.yaml
+sqlc.yaml
+
+# Not needed to compile: tests, tooling, contract sources (the bundled spec is in api/openapi/).
+test/
+tools/
+e2e/
+contracts/
+fga/
+db/
+**/*_test.go

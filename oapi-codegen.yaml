@@ -1,0 +1,13 @@
+---
+# oapi-codegen config: generates models + a strict, typed net/http (Go 1.22+ ServeMux) server
+# interface from the bundled spec. Regenerate with `make generate-api`; never edit the output.
+package: api
+output: internal/gen/api/api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output-options:
+  # ID/URL-style initialisms (TodoListID, not TodoListId). API models live in package genapi, so the
+  # package name, not a suffix, keeps them apart from domain types.
+  name-normalizer: ToCamelCaseWithInitialisms

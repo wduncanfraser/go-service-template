@@ -1,0 +1,183 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/jackc/pgx/v5/pgxpool"
+	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
+	"github.com/redis/go-redis/v9"
+	"github.com/rs/cors"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
+	apispec "github.com/wduncanfraser/go-service-template/api"
+	"github.com/wduncanfraser/go-service-template/internal/authn"
+	"github.com/wduncanfraser/go-service-template/internal/config"
+	"github.com/wduncanfraser/go-service-template/internal/core/api"
+	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
+	"github.com/wduncanfraser/go-service-template/internal/platform/health"
+	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
+	"github.com/wduncanfraser/go-service-template/internal/todo"
+	"github.com/wduncanfraser/go-service-template/internal/todolist"
+)
+
+// APIBasePath is where the OpenAPI operations are mounted.
+const APIBasePath = "/api/v1"
+
+// Aliases give the embedded handlers distinct field names in apiServer.
+type (
+	todoListHandler = todolist.Handler
+	todoHandler     = todo.Handler
+)
+
+// apiServer composes the feature handlers into the single generated StrictServerInterface by
+// embedding: each feature implements its own operations, and the compiler checks the union covers
+// every operation in the spec (see the assertion below).
+type apiServer struct {
+	*todoListHandler
+	*todoHandler
+}
+
+var _ genapi.StrictServerInterface = apiServer{}
+
+type routerDeps struct {
+	cfg           config.Config
+	logger        *slog.Logger
+	telemetry     *telemetry.Telemetry
+	pool          *pgxpool.Pool
+	valkey        *redis.Client
+	authenticator *authn.Authenticator
+	api           apiServer
+}
+
+// newRouter assembles every route and the middleware around them.
+//
+// Request flow: otelhttp (server span) -> request id -> panic recovery -> access log -> CORS -> mux.
+// Under /api/v1: session check (302 to /login without one) -> OpenAPI request validation ->
+// generated parameter binding -> feature handler.
+func newRouter(d routerDeps) (http.Handler, error) {
+	errs := api.ErrorWriter{Logger: d.logger}
+
+	apiMux := http.NewServeMux()
+	genapi.HandlerWithOptions(
+		genapi.NewStrictHandlerWithOptions(d.api, nil, genapi.StrictHTTPServerOptions{
+			RequestErrorHandlerFunc:  errs.WriteBadRequest,
+			ResponseErrorHandlerFunc: errs.WriteError,
+		}),
+		genapi.StdHTTPServerOptions{
+			BaseURL:          APIBasePath,
+			BaseRouter:       apiMux,
+			ErrorHandlerFunc: errs.WriteBadRequest,
+		},
+	)
+	validator, err := requestValidator(errs)
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle(APIBasePath+"/", d.authenticator.RequireSession(validator(otelhttp.RouteMiddleware(apiMux))))
+	d.authenticator.RegisterRoutes(mux)
+	mux.Handle("GET /health", health.Handler(d.pool, d.valkey))
+	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
+	mux.HandleFunc("GET /swagger", swaggerUI)
+	mux.HandleFunc("GET /swagger/todo.yaml", swaggerSpec)
+
+	h := otelhttp.RouteMiddleware(mux)
+	h = corsMiddleware(d.cfg.Cors).Handler(h)
+	h = httpx.AccessLog(d.logger)(h)
+	h = httpx.Recover(d.logger, errs.WriteServerError)(h)
+	h = httpx.RequestID(h)
+	h = otelhttp.NewHandler(h, "http.server",
+		otelhttp.WithTracerProvider(d.telemetry.TracerProvider),
+		otelhttp.WithMeterProvider(d.telemetry.MeterProvider),
+		otelhttp.WithPropagators(d.telemetry.Propagator),
+		otelhttp.WithRouteTracking(),
+		otelhttp.WithSpanNameFormatter(spanName),
+	)
+	return h, nil
+}
+
+// requestValidator checks every API request against the OpenAPI spec (parameter types and bounds,
+// required body fields, string lengths) before it reaches the generated binding. Violations are 400
+// Problem Details. Authentication is the session middleware's job, so the spec's security scheme is
+// accepted here as-is.
+func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, error) {
+	spec, err := openapi3.NewLoader().LoadFromData(apispec.TodoYAML)
+	if err != nil {
+		return nil, fmt.Errorf("load openapi spec: %w", err)
+	}
+	if err := spec.Validate(context.Background()); err != nil {
+		return nil, fmt.Errorf("invalid openapi spec: %w", err)
+	}
+	return nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
+		DoNotValidateServers: true,
+		Prefix:               APIBasePath,
+		Options: openapi3filter.Options{
+			AuthenticationFunc: openapi3filter.NoopAuthenticationFunc,
+		},
+		ErrorHandlerWithOpts: func(
+			_ context.Context, err error, w http.ResponseWriter, r *http.Request, opts nethttpmiddleware.ErrorHandlerOpts,
+		) {
+			if opts.StatusCode == http.StatusNotFound {
+				errs.WriteError(w, r, api.NotFound("No route for "+r.Method+" "+r.URL.Path))
+				return
+			}
+			errs.WriteBadRequest(w, r, err)
+		},
+	}), nil
+}
+
+func corsMiddleware(cfg config.Cors) *cors.Cors {
+	origins := make([]string, 0, 2*len(cfg.AllowedHosts))
+	for _, host := range cfg.AllowedHosts {
+		host = strings.TrimSpace(host)
+		origins = append(origins, "http://"+host, "https://"+host)
+	}
+	return cors.New(cors.Options{
+		AllowedOrigins: origins,
+		AllowedMethods: []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete},
+		AllowedHeaders: []string{"Content-Type", "Authorization"},
+	})
+}
+
+// spanName names server spans "<METHOD> <route>" once the mux has matched a route.
+func spanName(_ string, r *http.Request) string {
+	if r.Pattern != "" {
+		if strings.Contains(r.Pattern, " ") {
+			return r.Pattern
+		}
+		return r.Method + " " + r.Pattern
+	}
+	return r.Method
+}
+
+const swaggerHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Todo API</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>window.ui = SwaggerUIBundle({ url: "/swagger/todo.yaml", dom_id: "#swagger-ui" });</script>
+</body>
+</html>`
+
+func swaggerUI(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(swaggerHTML))
+}
+
+func swaggerSpec(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/yaml")
+	_, _ = w.Write(apispec.TodoYAML)
+}

@@ -1,0 +1,35 @@
+---
+version: 2
+updates:
+- package-ecosystem: "github-actions"
+  directory: "/"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+- package-ecosystem: "gomod"
+  directories:
+  - "/"
+  - "/tools"  # oapi-codegen, sqlc, golangci-lint
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"
+  open-pull-requests-limit: 20
+  groups:
+    # These release in lockstep; bumping them separately leaves go.mod briefly inconsistent.
+    opentelemetry:
+      patterns:
+      - "go.opentelemetry.io/*"
+    testcontainers:
+      patterns:
+      - "github.com/testcontainers/testcontainers-go*"
+- package-ecosystem: "docker"
+  directory: "/"
+  schedule:
+    interval: "weekly"
+    day: "saturday"
+    time: "08:00"
+    timezone: "America/Chicago"

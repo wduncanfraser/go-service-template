@@ -1,0 +1,228 @@
+//go:build integration
+
+package integration
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/api"
+	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
+)
+
+func createList(t *testing.T, c *client, name string) genapi.TodoListResponse {
+	t.Helper()
+	var list genapi.TodoListResponse
+	resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: name}, &list)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	return list
+}
+
+func createTodo(t *testing.T, c *client, listID, name string) genapi.TodoResponse {
+	t.Helper()
+	var todo genapi.TodoResponse
+	resp := c.do(http.MethodPost, "/todo-lists/"+listID+"/todos", genapi.CreateTodoRequest{Name: name}, &todo)
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+	return todo
+}
+
+func TestCreateTodoList(t *testing.T) {
+	resetDB(t)
+	c := newClient(t, defaultTestUser)
+
+	t.Run("creates a todo list", func(t *testing.T) {
+		list := createList(t, c, "Groceries")
+		assert.Equal(t, "Groceries", list.Name)
+		assert.Nil(t, list.Description)
+		assert.Equal(t, defaultTestUser, list.CreatedBy)
+		assert.NotEmpty(t, list.ID)
+		assert.Contains(t, fgaTuples(t, "todo_list:"+list.ID, "", ""), "user:"+defaultTestUser+"|owner|todo_list:"+list.ID)
+	})
+
+	t.Run("creates a todo list with description", func(t *testing.T) {
+		desc := "Weekly shop"
+		var list genapi.TodoListResponse
+		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "Shop", Description: &desc}, &list)
+		require.Equal(t, http.StatusCreated, resp.StatusCode)
+		require.NotNil(t, list.Description)
+		assert.Equal(t, desc, *list.Description)
+	})
+
+	t.Run("returns 400 for empty name (schema minLength)", func(t *testing.T) {
+		var problem genapi.ProblemDetails
+		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: ""}, &problem)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, api.ProblemContentType, resp.Header.Get("Content-Type"))
+		assert.Equal(t, api.TypeBadRequest, problem.Type)
+	})
+
+	t.Run("returns 400 for a missing required field", func(t *testing.T) {
+		resp := c.do(http.MethodPost, "/todo-lists", map[string]any{"description": "no name"}, nil)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	})
+
+	t.Run("returns 422 for a name over the length limit", func(t *testing.T) {
+		var problem genapi.ProblemDetails
+		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: strings.Repeat("x", 256)}, &problem)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		assert.Equal(t, api.TypeValidationFailed, problem.Type)
+		require.NotNil(t, problem.Errors)
+		assert.Contains(t, *problem.Errors, "name")
+		assert.True(t, strings.HasPrefix(problem.Instance, "urn:request:"))
+	})
+
+	t.Run("returns 422 for an empty description", func(t *testing.T) {
+		empty := ""
+		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "x", Description: &empty}, nil)
+		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+	})
+
+	t.Run("redirects to /login without a session cookie", func(t *testing.T) {
+		resp := anonymousClient(t).do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "x"}, nil)
+		assert.Equal(t, http.StatusFound, resp.StatusCode)
+		assert.Equal(t, "/login", resp.Header.Get("Location"))
+	})
+
+	t.Run("redirects to /login with a forged session cookie", func(t *testing.T) {
+		forged := anonymousClient(t)
+		forged.cookie = testCookieName + "=someid/deadbeef"
+		resp := forged.do(http.MethodGet, "/todo-lists", nil, nil)
+		assert.Equal(t, http.StatusFound, resp.StatusCode)
+	})
+}
+
+func TestListTodoLists(t *testing.T) {
+	resetDB(t)
+	c := newClient(t, "list-user-"+uuid.NewString())
+
+	var empty genapi.ListTodoListsResponse
+	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists", nil, &empty).StatusCode)
+	assert.Empty(t, empty.Data)
+	assert.Equal(t, genapi.PaginationMetadata{Page: 1, PageSize: 20, TotalPages: 0, TotalRows: 0}, empty.Pagination)
+
+	first := createList(t, c, "First")
+	createList(t, c, "Second")
+
+	var all genapi.ListTodoListsResponse
+	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists", nil, &all).StatusCode)
+	require.Len(t, all.Data, 2)
+	assert.Equal(t, first.ID, all.Data[0].ID, "oldest first")
+
+	var paged genapi.ListTodoListsResponse
+	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists?pageSize=1", nil, &paged).StatusCode)
+	assert.Len(t, paged.Data, 1)
+	assert.Equal(t, genapi.PaginationMetadata{Page: 1, PageSize: 1, TotalPages: 2, TotalRows: 2}, paged.Pagination)
+
+	t.Run("rejects out-of-range and malformed paging", func(t *testing.T) {
+		for _, q := range []string{"pageSize=0", "pageSize=101", "page=0", "pageSize=abc"} {
+			assert.Equal(t, http.StatusBadRequest, c.do(http.MethodGet, "/todo-lists?"+q, nil, nil).StatusCode, q)
+		}
+	})
+}
+
+func TestGetUpdateDeleteTodoList(t *testing.T) {
+	resetDB(t)
+	c := newClient(t, defaultTestUser)
+	list := createList(t, c, "Original")
+
+	var got genapi.TodoListResponse
+	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists/"+list.ID, nil, &got).StatusCode)
+	assert.Equal(t, list, got)
+
+	t.Run("404 for unknown and malformed ids", func(t *testing.T) {
+		var problem genapi.ProblemDetails
+		resp := c.do(http.MethodGet, "/todo-lists/"+uuid.NewString(), nil, &problem)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+		assert.Equal(t, api.TypeNotFound, problem.Type)
+		assert.Equal(t, http.StatusNotFound, c.do(http.MethodGet, "/todo-lists/not-a-uuid", nil, nil).StatusCode)
+	})
+
+	t.Run("404 for another user's list", func(t *testing.T) {
+		other := newClient(t, secondTestUser)
+		assert.Equal(t, http.StatusNotFound, other.do(http.MethodGet, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+	})
+
+	t.Run("updates the name and clears the description with null", func(t *testing.T) {
+		desc := "to be cleared"
+		var updated genapi.TodoListResponse
+		resp := c.do(http.MethodPut, "/todo-lists/"+list.ID,
+			genapi.UpdateTodoListRequest{Name: "Renamed", Description: &desc}, &updated)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "Renamed", updated.Name)
+
+		resp = c.do(http.MethodPut, "/todo-lists/"+list.ID, map[string]any{"name": "Renamed", "description": nil}, &updated)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Nil(t, updated.Description)
+		assert.False(t, updated.UpdatedAt.Before(updated.CreatedAt))
+	})
+
+	t.Run("update 404 for unknown list", func(t *testing.T) {
+		resp := c.do(http.MethodPut, "/todo-lists/"+uuid.NewString(), genapi.UpdateTodoListRequest{Name: "x"}, nil)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	})
+
+	t.Run("delete cascades todos and removes every tuple", func(t *testing.T) {
+		todo := createTodo(t, c, list.ID, "child")
+		grant(t, secondTestUser, "viewer", list.ID)
+
+		require.Equal(t, http.StatusNoContent, c.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+		assert.Equal(t, http.StatusNotFound, c.do(http.MethodGet, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+
+		var count int
+		require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT count(*) FROM todo WHERE id = $1", todo.ID).Scan(&count))
+		assert.Zero(t, count)
+		assert.Empty(t, fgaTuples(t, "todo_list:"+list.ID, "", ""))
+		assert.Empty(t, fgaTuples(t, "todo:", "todo_list:"+list.ID, "parent_list"))
+
+		assert.Equal(t, http.StatusNotFound, c.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+	})
+}
+
+func TestSharing(t *testing.T) {
+	resetDB(t)
+	owner := newClient(t, defaultTestUser)
+	viewerID := "viewer-" + uuid.NewString()
+	viewer := newClient(t, viewerID)
+	list := createList(t, owner, "Shared")
+	todo := createTodo(t, owner, list.ID, "Shared todo")
+	createList(t, owner, "Not shared")
+
+	grant(t, viewerID, "viewer", list.ID)
+
+	t.Run("lists include lists shared with the user", func(t *testing.T) {
+		var lists genapi.ListTodoListsResponse
+		require.Equal(t, http.StatusOK, viewer.do(http.MethodGet, "/todo-lists", nil, &lists).StatusCode)
+		require.Len(t, lists.Data, 1)
+		assert.Equal(t, list.ID, lists.Data[0].ID)
+
+		var todos genapi.ListTodosResponse
+		require.Equal(t, http.StatusOK, viewer.do(http.MethodGet, "/todos", nil, &todos).StatusCode)
+		require.Len(t, todos.Data, 1)
+		assert.Equal(t, todo.ID, todos.Data[0].ID)
+	})
+
+	t.Run("a viewer can read but not mutate", func(t *testing.T) {
+		todoPath := "/todo-lists/" + list.ID + "/todos/" + todo.ID
+		assert.Equal(t, http.StatusOK, viewer.do(http.MethodGet, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+		assert.Equal(t, http.StatusOK, viewer.do(http.MethodGet, todoPath, nil, nil).StatusCode)
+
+		var problem genapi.ProblemDetails
+		resp := viewer.do(http.MethodPut, "/todo-lists/"+list.ID, genapi.UpdateTodoListRequest{Name: "hijack"}, &problem)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+		assert.Equal(t, api.TypeForbidden, problem.Type)
+		assert.Equal(t, fmt.Sprintf("Forbidden: missing 'can_write' on listId=%s", list.ID), problem.Detail)
+
+		assert.Equal(t, http.StatusForbidden, viewer.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+		assert.Equal(t, http.StatusForbidden,
+			viewer.do(http.MethodPost, "/todo-lists/"+list.ID+"/todos", genapi.CreateTodoRequest{Name: "x"}, nil).StatusCode)
+		assert.Equal(t, http.StatusForbidden,
+			viewer.do(http.MethodPut, todoPath, genapi.UpdateTodoRequest{Name: "x", Completed: true}, nil).StatusCode)
+		assert.Equal(t, http.StatusForbidden, viewer.do(http.MethodDelete, todoPath, nil, nil).StatusCode)
+	})
+}

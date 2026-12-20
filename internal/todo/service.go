@@ -1,0 +1,150 @@
+package todo
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
+	"github.com/wduncanfraser/go-service-template/internal/core/domain"
+	"github.com/wduncanfraser/go-service-template/internal/core/repository"
+	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+)
+
+// NotFoundError means the todo doesn't exist in that list, or the user can't see it.
+type NotFoundError struct{ ID uuid.UUID }
+
+func (e *NotFoundError) Error() string { return fmt.Sprintf("todo %s not found", e.ID) }
+
+// ListNotFoundError means the parent list doesn't exist, or the user can't see it.
+type ListNotFoundError struct{ ID uuid.UUID }
+
+func (e *ListNotFoundError) Error() string { return fmt.Sprintf("todo list %s not found", e.ID) }
+
+// Service owns todo business logic and authorization. Operations on the collection (list, create)
+// check the parent authorization.TodoList; operations on an existing todo check the specific
+// authorization.Todo, which inherits from its list.
+//
+// Errors: *NotFoundError, *ListNotFoundError, *authorization.ForbiddenError, validation.Errors, or
+// (wrapped) anything else, which callers treat as unexpected.
+//
+// As in todolist.Service, checks run before the transaction and tuple writes run inside it.
+type Service struct {
+	db    database.DB
+	repo  *Repository
+	authz authorization.Service
+	now   func() time.Time
+}
+
+// NewService returns a Service.
+func NewService(db database.DB, repo *Repository, authz authorization.Service) *Service {
+	return &Service{db: db, repo: repo, authz: authz, now: time.Now}
+}
+
+// ListAll returns the page of todos across every list the user can read.
+func (s *Service) ListAll(
+	ctx context.Context, userID string, filter Filter, pageSize, page int,
+) (domain.Page[Todo], error) {
+	listIDs, err := s.authz.ListResourceIDs(ctx, userID, authorization.CanRead, authorization.TypeTodoList)
+	if err != nil {
+		return domain.Page[Todo]{}, err
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
+		return s.repo.ListByListIDs(ctx, tx, listIDs, filter, pageSize, page)
+	})
+}
+
+// ListByList returns the page of a list's todos.
+func (s *Service) ListByList(
+	ctx context.Context, userID string, listID uuid.UUID, filter Filter, pageSize, page int,
+) (domain.Page[Todo], error) {
+	err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.TodoList{ID: listID})
+	if err != nil {
+		return domain.Page[Todo]{}, authorization.ReplaceNotFound(err, &ListNotFoundError{ID: listID})
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
+		return s.repo.ListByListID(ctx, tx, listID, filter, pageSize, page)
+	})
+}
+
+// Get returns a todo the user can read.
+func (s *Service) Get(ctx context.Context, userID string, listID, id uuid.UUID) (Todo, error) {
+	notFound := &NotFoundError{ID: id}
+	err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.Todo{ID: id, ListID: listID})
+	if err != nil {
+		return Todo{}, authorization.ReplaceNotFound(err, notFound)
+	}
+	t, err := s.repo.Get(ctx, s.db, listID, id, false)
+	return t, repository.ReplaceNotFound(err, notFound)
+}
+
+// Create adds a todo to a list and writes its parent_list tuple in the same transaction, so a failed
+// tuple write never leaves a committed todo nobody can reach. Requires can_write on the list.
+func (s *Service) Create(ctx context.Context, userID string, listID uuid.UUID, in ForCreate) (Todo, error) {
+	if err := in.Validate(); err != nil {
+		return Todo{}, err
+	}
+	err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: listID})
+	if err != nil {
+		return Todo{}, authorization.ReplaceNotFound(err, &ListNotFoundError{ID: listID})
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (Todo, error) {
+		saved, err := s.repo.Upsert(ctx, tx, in.toSave(listID, userID))
+		if err != nil {
+			return Todo{}, err
+		}
+		if err := s.authz.WriteTuples(ctx, parentLink(saved.ID, listID)); err != nil {
+			return Todo{}, err
+		}
+		return saved, nil
+	})
+}
+
+// Update renames a todo and sets its completion. Requires can_write.
+func (s *Service) Update(ctx context.Context, userID string, listID uuid.UUID, in ForUpdate) (Todo, error) {
+	if err := in.Validate(); err != nil {
+		return Todo{}, err
+	}
+	notFound := &NotFoundError{ID: in.ID}
+	err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.Todo{ID: in.ID, ListID: listID})
+	if err != nil {
+		return Todo{}, authorization.ReplaceNotFound(err, notFound)
+	}
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (Todo, error) {
+		current, err := s.repo.Get(ctx, tx, listID, in.ID, true)
+		if err != nil {
+			return Todo{}, repository.ReplaceNotFound(err, notFound)
+		}
+		return s.repo.Upsert(ctx, tx, current.toSave().apply(in, s.now().UTC()))
+	})
+}
+
+// Delete deletes a todo and its parent_list tuple in one transaction. Requires can_delete.
+//
+// This is an explicit single-tuple delete. If per-todo relations are ever added to the model, switch
+// it to DeleteAllTuplesFor.
+func (s *Service) Delete(ctx context.Context, userID string, listID, id uuid.UUID) error {
+	notFound := &NotFoundError{ID: id}
+	err := s.authz.Check(ctx, userID, authorization.CanDelete, authorization.Todo{ID: id, ListID: listID})
+	if err != nil {
+		return authorization.ReplaceNotFound(err, notFound)
+	}
+	_, err = database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
+		if err := s.repo.Delete(ctx, tx, listID, id); err != nil {
+			return struct{}{}, repository.ReplaceNotFound(err, notFound)
+		}
+		return struct{}{}, s.authz.DeleteTuples(ctx, parentLink(id, listID))
+	})
+	return err
+}
+
+func parentLink(todoID, listID uuid.UUID) authorization.ResourceRelation {
+	return authorization.ResourceRelation{
+		Child:    authorization.Todo{ID: todoID, ListID: listID},
+		Relation: authorization.RelationParentList,
+		Parent:   authorization.TodoList{ID: listID},
+	}
+}

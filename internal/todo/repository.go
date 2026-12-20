@@ -1,0 +1,151 @@
+package todo
+
+import (
+	"context"
+	"fmt"
+
+	sq "github.com/Masterminds/squirrel"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/domain"
+	"github.com/wduncanfraser/go-service-template/internal/core/repository"
+	"github.com/wduncanfraser/go-service-template/internal/gen/db"
+)
+
+// psql builds Postgres ($1, $2, ...) placeholders.
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+
+// todoColumns are the columns of db.Todo. Dynamic queries select exactly these and scan into the
+// sqlc-generated row struct by db tag, so they share its type and the toDomain mapper.
+var todoColumns = []string{
+	"id", "name", "completed_at", "created_at", "updated_at", "created_by_user_id", "todo_list_id",
+}
+
+// Repository runs todo queries. Every method takes the db.DBTX to run on (the pool, or a
+// transaction), so the service decides the transaction boundary.
+//
+// Single-row reads and writes are static sqlc queries (db/queries/todo.sql). The paged, filtered
+// listings are dynamic: their WHERE clause depends on the request, so they are built with squirrel.
+// That is the template's pattern for list and search endpoints; see the README.
+type Repository struct{}
+
+// NewRepository returns a Repository.
+func NewRepository() *Repository { return &Repository{} }
+
+// ListByListID returns one page of a list's todos. Call it in a transaction so the count and the page
+// come from one snapshot.
+func (r *Repository) ListByListID(
+	ctx context.Context, q db.DBTX, listID uuid.UUID, filter Filter, pageSize, page int,
+) (domain.Page[Todo], error) {
+	return r.listPaged(ctx, q, sq.And{sq.Eq{"todo_list_id": listID}, filter.condition()}, pageSize, page)
+}
+
+// ListByListIDs returns one page of the todos across the given lists. Call it in a transaction.
+func (r *Repository) ListByListIDs(
+	ctx context.Context, q db.DBTX, listIDs []uuid.UUID, filter Filter, pageSize, page int,
+) (domain.Page[Todo], error) {
+	if len(listIDs) == 0 {
+		return repository.EmptyPage[Todo](pageSize, page), nil
+	}
+	return r.listPaged(ctx, q, sq.And{sq.Expr("todo_list_id = ANY(?)", listIDs), filter.condition()}, pageSize, page)
+}
+
+// condition is the filter as a WHERE fragment. An empty sq.And renders as "(1=1)".
+func (f Filter) condition() sq.Sqlizer {
+	switch {
+	case f.Completed == nil:
+		return sq.And{}
+	case *f.Completed:
+		return sq.NotEq{"completed_at": nil} // IS NOT NULL
+	default:
+		return sq.Eq{"completed_at": nil} // IS NULL
+	}
+}
+
+// listPaged runs the count and page queries with one shared condition, so the total can't drift
+// from the rows returned.
+func (r *Repository) listPaged(
+	ctx context.Context, q db.DBTX, where sq.Sqlizer, pageSize, page int,
+) (domain.Page[Todo], error) {
+	countSQL, countArgs, err := psql.Select("count(*)").From("todo").Where(where).ToSql()
+	if err != nil {
+		return domain.Page[Todo]{}, fmt.Errorf("build count query: %w", err)
+	}
+	var total int
+	if err := q.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
+		return domain.Page[Todo]{}, repository.Wrap(err)
+	}
+
+	pageSQL, pageArgs, err := psql.Select(todoColumns...).From("todo").Where(where).
+		OrderBy("created_at ASC").
+		Limit(uint64(pageSize)).                           //nolint:gosec // bounded by api.MaxPageSize
+		Offset(uint64(repository.Offset(page, pageSize))). //nolint:gosec // page >= 1, checked by the handler
+		ToSql()
+	if err != nil {
+		return domain.Page[Todo]{}, fmt.Errorf("build page query: %w", err)
+	}
+	rows, err := q.Query(ctx, pageSQL, pageArgs...)
+	if err != nil {
+		return domain.Page[Todo]{}, repository.Wrap(err)
+	}
+	dbRows, err := pgx.CollectRows(rows, pgx.RowToStructByName[db.Todo])
+	if err != nil {
+		return domain.Page[Todo]{}, repository.Wrap(err)
+	}
+	data := make([]Todo, len(dbRows))
+	for i, row := range dbRows {
+		data[i] = toDomain(row)
+	}
+	return repository.NewPage(data, total, pageSize, page), nil
+}
+
+// Get returns a todo in a list, or repository.ErrNotFound. With forUpdate it locks the row (waiting
+// at most repository.DefaultLockTimeout), which requires q to be a transaction.
+//
+// The id + todo_list_id match is a security invariant; see db/queries/todo.sql.
+func (r *Repository) Get(ctx context.Context, q db.DBTX, listID, id uuid.UUID, forUpdate bool) (Todo, error) {
+	queries := db.New(q)
+	if !forUpdate {
+		row, err := queries.GetTodo(ctx, db.GetTodoParams{ID: id, TodoListID: listID})
+		return toDomain(row), repository.Wrap(err)
+	}
+	if err := repository.SetLocalLockTimeout(ctx, q, repository.DefaultLockTimeout); err != nil {
+		return Todo{}, err
+	}
+	row, err := queries.GetTodoForUpdate(ctx, db.GetTodoForUpdateParams{ID: id, TodoListID: listID})
+	return toDomain(row), repository.Wrap(err)
+}
+
+// Upsert inserts or updates a todo and returns the stored row.
+func (r *Repository) Upsert(ctx context.Context, q db.DBTX, t forSave) (Todo, error) {
+	row, err := db.New(q).UpsertTodo(ctx, db.UpsertTodoParams{
+		ID:              t.ID,
+		Name:            t.Name,
+		CompletedAt:     t.CompletedAt,
+		TodoListID:      t.TodoListID,
+		CreatedByUserID: t.CreatedByUserID,
+	})
+	return toDomain(row), repository.Wrap(err)
+}
+
+// Delete deletes a todo in a list. Returns repository.ErrNotFound if nothing was deleted.
+func (r *Repository) Delete(ctx context.Context, q db.DBTX, listID, id uuid.UUID) error {
+	return repository.ExpectOne(db.New(q).DeleteTodo(ctx, db.DeleteTodoParams{ID: id, TodoListID: listID}))
+}
+
+func toDomain(row db.Todo) Todo {
+	t := Todo{
+		ID:              row.ID,
+		Name:            row.Name,
+		TodoListID:      row.TodoListID,
+		CreatedByUserID: row.CreatedByUserID,
+		CreatedAt:       row.CreatedAt.UTC(),
+		UpdatedAt:       row.UpdatedAt.UTC(),
+	}
+	if row.CompletedAt != nil {
+		completed := row.CompletedAt.UTC()
+		t.CompletedAt = &completed
+	}
+	return t
+}
