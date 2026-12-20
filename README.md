@@ -216,6 +216,23 @@ Generated code is committed, and CI fails if it drifts.
 - **DB.** Add a migration (`dbmate new <name>`), or edit `db/queries/*.sql`, then run `make generate-db`. Applying
   migrations with dbmate also re-dumps `db/schema.sql`. Commit that too.
 
+### Migrations image
+
+`db/Dockerfile` builds a **migrations image**: dbmate with `db/migrations/` baked in. Build and tag it alongside the
+service image so each release ships its schema changes as a versioned artifact, and run it before the new service
+version starts (a pre-deploy job, Helm hook or init container):
+
+```bash
+docker build -t todo-migrations db
+docker run --rm -e DATABASE_URL="postgres://user:pass@host:5432/todo" todo-migrations
+```
+
+By default it waits for the database, runs `dbmate migrate --strict` (applies pending migrations in order, never
+creates the database), runs as a non-root user, and skips the schema dump. Compose and CI use this image, so its
+`FROM` line is the only place the dbmate image version is pinned. Compose overrides it for development: it mounts the
+working tree's `db/` and writes `db/schema.sql` back after migrating. The integration tests apply the same migrations
+with the dbmate Go library (versioned in `go.mod`).
+
 ## Testing
 
 - **Unit tests** sit next to the code (`*_test.go`) and need nothing external.
@@ -252,11 +269,21 @@ passing. During the run:
 - golangci-lint;
 - unit and integration tests, with coverage uploaded to Codecov;
 - API codegen drift: re-bundle the contracts, run oapi-codegen, then `git diff`;
-- DB codegen drift: run dbmate (schema dump) and sqlc, then `git diff`;
-- a Docker build with a Trivy scan.
+- DB codegen drift: run the migrations image (schema dump) and sqlc, then `git diff`;
+- image pin drift: `scripts/check-image-pins.sh`;
+- Docker builds of the service and migrations images, each with a Trivy scan.
 
 `required-pr-checks` aggregates the results for branch protection and Mergify. Dependabot covers Go modules (root and
 `tools/`), Actions and Docker; it updates `go.sum` in the same PR, so no extra workflow is needed.
+
+Container images are pinned in `compose.yaml` and the Dockerfiles, which Dependabot updates, and copied into the
+integration tests (`test/integration/main_test.go`) and the workflow's `services:`, which it can't see.
+`scripts/check-image-pins.sh` fails CI (`lint-image-pins`) when a copy's tag differs. On Dependabot PRs,
+`.github/workflows/dependabot-fixups.yml` runs it with `--fix` and pushes the result to the PR branch, so CI tests the
+new image. It pushes with a token stored as the Dependabot secret `DEPENDABOT_PUSH_TOKEN` (Settings → Secrets and
+variables → Dependabot; a fine-grained token with **Contents: read and write** on this repo), because a push made with
+the default `GITHUB_TOKEN` doesn't re-run CI. Without the secret the workflow skips with a warning; run
+`scripts/check-image-pins.sh --fix` on the PR branch and push instead.
 
 ## API Behavior
 
