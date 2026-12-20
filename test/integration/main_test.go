@@ -47,7 +47,8 @@ const (
 	secondTestUser  = "test-user-id-2"
 )
 
-// Same images as compose.yaml; Dependabot updates compose.yaml but can't see these strings.
+// Same images as compose.yaml. Dependabot updates compose.yaml but can't see these strings;
+// scripts/check-image-pins.sh fails CI if they differ (run it with --fix to sync them).
 const (
 	postgresImage = "postgres:18-alpine"
 	valkeyImage   = "valkey/valkey:8.1-alpine"
