@@ -227,7 +227,7 @@ jobs:
       env:
         RESULTS: ${{ join(needs.*.result, ',') }}
       run: |
-        if echo "$RESULTS" | grep -qE '(failure|cancelled)'; then
+        if [[ "$RESULTS" =~ (failure|cancelled) ]]; then
           echo "One or more required checks failed or were cancelled"
           exit 1
         fi
