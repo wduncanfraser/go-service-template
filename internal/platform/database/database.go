@@ -19,7 +19,7 @@ import (
 // *pgxpool.Pool satisfies it.
 type DB interface {
 	db.DBTX
-	Begin(ctx context.Context) (pgx.Tx, error)
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
 }
 
 // NewPool opens a traced pool and pings it, failing fast if the database is unreachable.
@@ -62,8 +62,25 @@ func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry)
 // the rollback signal, so no exception round-trip or tracing-context capture is needed. fn's error is
 // returned unwrapped so callers can match it with errors.Is/As.
 func InTx[T any](ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, error)) (T, error) {
+	return inTx(ctx, pool, pgx.TxOptions{}, fn)
+}
+
+// readSnapshot is a read-only transaction whose statements all see one snapshot.
+var readSnapshot = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+
+// InReadSnapshot runs fn in a REPEATABLE READ READ ONLY transaction, so every statement in fn sees the
+// same snapshot. Use it when several reads must agree, such as a paged listing's count and page.
+//
+// InTx doesn't give that: under Postgres's default isolation (READ COMMITTED) each statement takes a
+// new snapshot, so a write committed between two statements is visible to the second only. A
+// read-only REPEATABLE READ transaction never fails with a serialization error.
+func InReadSnapshot[T any](ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, error)) (T, error) {
+	return inTx(ctx, pool, readSnapshot, fn)
+}
+
+func inTx[T any](ctx context.Context, pool DB, opts pgx.TxOptions, fn func(tx pgx.Tx) (T, error)) (T, error) {
 	var zero T
-	tx, err := pool.Begin(ctx)
+	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
 		return zero, fmt.Errorf("begin transaction: %w", err)
 	}

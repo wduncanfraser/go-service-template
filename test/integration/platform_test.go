@@ -22,6 +22,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/todolist"
 )
 
 func TestInTxRollsBackOnError(t *testing.T) {
@@ -72,6 +73,31 @@ func TestLockTimeout(t *testing.T) {
 		return row, repository.Wrap(err)
 	})
 	assert.ErrorIs(t, err, repository.ErrLockTimeout)
+}
+
+// TestInReadSnapshotHidesConcurrentWrites checks that a paged listing's count and page come from one
+// snapshot: a list committed by another connection mid-transaction is invisible to both.
+func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	repo := todolist.NewRepository()
+	existing, later := uuid.New(), uuid.New()
+	_, err := db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: existing, Name: "existing", CreatedByUserID: "u"})
+	require.NoError(t, err)
+	ids := []uuid.UUID{existing, later}
+
+	totals, err := database.InReadSnapshot(ctx, env.app.Pool, func(tx pgx.Tx) ([2]int, error) {
+		before, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
+		require.NoError(t, err)
+		_, err = db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: later, Name: "later", CreatedByUserID: "u"})
+		require.NoError(t, err)
+		after, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
+		require.NoError(t, err)
+		assert.Len(t, after.Data, 1)
+		return [2]int{before.TotalRows, after.TotalRows}, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [2]int{1, 1}, totals)
 }
 
 // TestRequestTracing checks that database, Valkey and OpenFGA spans nest under the request's server
