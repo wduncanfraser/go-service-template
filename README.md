@@ -104,6 +104,10 @@ is the reference example** (`internal/todo/repository.go`):
 `FOR UPDATE` under a `SET LOCAL lock_timeout` (`repository.SetLocalLockTimeout`). A lock wait that times out becomes
 `ErrLockTimeout` instead of hanging a pool connection.
 
+Paged listings run a count query and a page query in `database.InReadSnapshot`, a `REPEATABLE READ READ ONLY`
+transaction. Under Postgres's default isolation each statement takes a new snapshot, so with `InTx` a write committed
+between the two queries could make the total disagree with the rows.
+
 ## Authorization
 
 Access control is relationship-based (ReBAC) via [OpenFGA](https://openfga.dev), not ownership columns in the
