@@ -33,16 +33,16 @@ type Repository struct{}
 // NewRepository returns a Repository.
 func NewRepository() *Repository { return &Repository{} }
 
-// ListByListID returns one page of a list's todos. Call it in database.InReadSnapshot so the count and
-// the page come from one snapshot.
+// ListByListID returns one page of a list's todos. Run it in a REPEATABLE READ transaction
+// (database.InReadSnapshot) so the count and the page come from one snapshot.
 func (r *Repository) ListByListID(
 	ctx context.Context, q db.DBTX, listID uuid.UUID, filter Filter, pageSize, page int,
 ) (domain.Page[Todo], error) {
 	return r.listPaged(ctx, q, sq.And{sq.Eq{"todo_list_id": listID}, filter.condition()}, pageSize, page)
 }
 
-// ListByListIDs returns one page of the todos across the given lists. Call it in
-// database.InReadSnapshot.
+// ListByListIDs returns one page of the todos across the given lists. Run it in a REPEATABLE READ
+// transaction (database.InReadSnapshot) so the count and the page come from one snapshot.
 func (r *Repository) ListByListIDs(
 	ctx context.Context, q db.DBTX, listIDs []uuid.UUID, filter Filter, pageSize, page int,
 ) (domain.Page[Todo], error) {
