@@ -66,6 +66,8 @@ constructed in `internal/app/app.go`.
   - Tuple writes and deletes (`authz.WriteTuples` / `DeleteTuples` / `DeleteAllTuplesFor`) go **inside** the
     transaction, so a failure rolls back the DB change.
   - Updates do `Get(..., forUpdate=true)` after `repository.SetLocalLockTimeout`.
+  - Paged listings (count + page) run in `database.InReadSnapshot`, not `InTx`: under READ COMMITTED each
+    statement gets its own snapshot.
 - **`repository.go`**: takes `db.DBTX` (pool or tx) per call.
   - Use sqlc for fixed queries, and squirrel (`sq.StatementBuilder.PlaceholderFormat(sq.Dollar)`) for dynamic
     filters and sorting.

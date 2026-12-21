@@ -52,7 +52,7 @@ func (s *Service) ListAll(
 	if err != nil {
 		return domain.Page[Todo]{}, err
 	}
-	return database.InTx(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
+	return database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
 		return s.repo.ListByListIDs(ctx, tx, listIDs, filter, pageSize, page)
 	})
 }
@@ -65,7 +65,7 @@ func (s *Service) ListByList(
 	if err != nil {
 		return domain.Page[Todo]{}, authorization.ReplaceNotFound(err, &ListNotFoundError{ID: listID})
 	}
-	return database.InTx(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
+	return database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
 		return s.repo.ListByListID(ctx, tx, listID, filter, pageSize, page)
 	})
 }
