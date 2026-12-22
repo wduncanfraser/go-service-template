@@ -4,9 +4,6 @@ A Go web service template with an API-first (OpenAPI) design, relationship-based
 observability. The example domain is a small Todo API (todo lists, and todos within them) that exercises the
 patterns a real service needs: CRUD, filtered and paginated listings, sharing, and cleanup.
 
-This template has a Kotlin sibling that serves the same API on the same schema. See
-[docs/kotlin-parity.md](docs/kotlin-parity.md) if you maintain both; delete that file if you don't.
-
 ## Tech Stack
 
 | Concern | Choice |
@@ -27,7 +24,7 @@ This template has a Kotlin sibling that serves the same API on the same schema. 
 | DI | Plain constructors, wired in one place (`internal/app/app.go`) |
 | Testing | `testing` + [testify](https://github.com/stretchr/testify), [testcontainers-go](https://golang.testcontainers.org) |
 | Lint | [golangci-lint v2](https://golangci-lint.run) (+ gofumpt, goimports) |
-| Image | Multi-stage build → `distroless/static:nonroot` (~45 MB) |
+| Image | Multi-stage build → `distroless/static:nonroot` |
 
 Tool versions (oapi-codegen, sqlc, golangci-lint) are pinned in `tools/go.mod` and run with `go tool`, so the only
 prerequisites are **Go** and **Docker**.
@@ -149,9 +146,9 @@ source of truth.
 
 ## Observability
 
-- **Tracing.** OpenTelemetry spans for inbound HTTP (`otelhttp`, named by route, e.g. `GET /api/v1/todo-lists/{list_id}`),
-  outbound HTTP (OAuth, OpenFGA), Postgres (`otelpgx`), Valkey (`redisotel`), and logical `openfga.*` spans. Providers
-  are passed explicitly, not set as OTel globals, which keeps tests isolated.
+- **Tracing.** OpenTelemetry spans for inbound HTTP (`otelhttp`, named by route, e.g.
+  `GET /api/v1/todo-lists/{list_id}`), outbound HTTP (OAuth, OpenFGA), Postgres (`otelpgx`), Valkey (`redisotel`), and
+  logical `openfga.*` spans. Providers are passed explicitly, not set as OTel globals, which keeps tests isolated.
 - **Metrics.** OTel metrics plus the Go runtime and process collectors, served in Prometheus format at `/metrics`.
   This includes `http_server_request_duration_seconds`, `pgxpool_*` and Valkey pool metrics.
 - **Health.** `/health` pings Postgres and Valkey. Results are cached for 1s.
@@ -183,6 +180,9 @@ All settings come from environment variables:
 | `DATABASE_URL` / `_USER` / `_PASSWORD` / `_POOLSIZE` | `postgres://localhost:5432/todo?sslmode=disable` / `todo` / `todo` / `10` |
 | `REDIS_HOST` / `_PORT` / `_PASSWORD` | `localhost` / `6379` / `valkey` |
 | `OPENFGA_APIURL` / `_STORENAME` / `_STOREID` | `http://localhost:8081` / `todo` / (unset) |
+| `OTEL_TRACES_EXPORTER` | `none`; `otlp` to export spans (see [Observability](#observability)) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` | `http://localhost:4318` / `http/protobuf` |
+| `OTEL_SERVICE_NAME` | `go-service-template` |
 
 Signing in needs a Discord application (Discord Developer Portal → Applications) with
 `http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored) and fill in the
@@ -261,12 +261,8 @@ with the dbmate Go library (versioned in `go.mod`).
 cd e2e && k6 run -e COOKIE="<signed session cookie>" load-test.ts
 ```
 
-On a local `docker compose up` (app limited to 2 CPUs / 256 MB), it sustained about 1,170 req/s with 100% of checks
-passing. During the run:
-
-- the app used under 1 core and about 130 MB;
-- OpenFGA used about 10 cores, and Postgres about 1;
-- OpenFGA is the bottleneck. Scale OpenFGA (or adopt the listing strategy above) before scaling the app.
+On a local `docker compose up`, OpenFGA, not the app, is the bottleneck: it uses several times the CPU of the app and
+Postgres combined. Scale OpenFGA (or adopt the listing strategy above) before scaling the app.
 
 ## Continuous Integration
 
@@ -274,7 +270,7 @@ passing. During the run:
 
 - yamllint, actionlint and the Redocly contract lint;
 - golangci-lint;
-- unit and integration tests, with coverage uploaded to Codecov;
+- unit and integration tests, with coverage uploaded to Codecov (`codecov.yml`; needs a `CODECOV_TOKEN` secret);
 - API codegen drift: re-bundle the contracts, run oapi-codegen, then `git diff`;
 - DB codegen drift: run the migrations image (schema dump) and sqlc, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
@@ -282,6 +278,13 @@ passing. During the run:
 
 `required-pr-checks` aggregates the results for branch protection and Mergify. Dependabot covers Go modules (root and
 `tools/`), Actions and Docker; it updates `go.sum` in the same PR, so no extra workflow is needed.
+
+Merges go through a [Mergify](https://mergify.com/) merge queue (`.mergify.yml`): each PR is re-tested against the
+latest `main` before it lands. Dependabot PRs that state a patch or minor update queue automatically once green; major
+updates, updates without that metadata (such as compose image bumps) and all other PRs are queued with
+`@mergifyio queue`. The queue needs the Mergify GitHub App installed on the repository
+([GitHub Marketplace](https://github.com/marketplace/mergify)); without it, `.mergify.yml` is inert and PRs merge by
+hand.
 
 Container images are pinned in `compose.yaml` and the Dockerfiles, which Dependabot updates, and copied into the
 integration tests (`test/integration/main_test.go`) and the workflow's `services:`, which it can't see.
