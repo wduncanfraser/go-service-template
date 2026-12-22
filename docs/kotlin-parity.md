@@ -51,27 +51,26 @@ marks a deliberate difference.
 |---|---|---|---|
 | Empty `name` | 400 (spec validation at the edge) | 422 (service validation) | No: Go decodes missing fields to zero values, so it validates against the schema first; `minLength` is caught there. Missing fields are 400 in both. |
 | `detail` of a 400 for a malformed body or query | The validator's message, including the schema | The parser's message (a missing field names the generated class); paging has its own messages | Planned: the service's own messages and field names |
-| Wrong method on an API path | 404 Problem (`No route for …`) | 405, empty body | Planned: 405 Problem with an `Allow` header |
-| Wrong method or unknown API path without a session | 302 to `/login` | 405 or 404, without checking the session | Planned: 401 Problem for every unauthenticated API call |
 | Request body that isn't JSON | 400 Problem | 415 Problem | Planned: 415 Problem |
 | `description` not set | `"description": null` | field omitted | Planned: omitted |
 | `name` length limit | counted in characters | counted in UTF-16 units (an emoji counts 2) | Planned: characters |
 | Path UUID without hyphens, in braces or as `urn:uuid:` | accepted | 404 | Planned: canonical form only |
 | Incoming `X-Request-Id` kept | up to 64 of `[A-Za-z0-9._-]` | any length of `[a-z0-9+/=-]` | Planned: one rule in all templates |
 | Request from a disallowed CORS origin | served without CORS headers | 403 | Planned: served without CORS headers |
-| `/callback` without `code` | 401 Problem | redirects to Discord again | Planned: 401 Problem |
-| `oauth_state` cookie after a state mismatch | kept | cleared | Planned: cleared on every callback |
 | OAuth client id or secret unset | starts | fails at startup | Planned: fails at startup |
 
 Behaviors that intentionally match:
 
 - a malformed path UUID returns 404;
-- an unauthenticated call to an existing API route gets a 302 to `/login`;
-- Problem Details have the same `type` URIs, and the same messages for 401, 403, 404, 422 and 500;
+- any `/api/v1` or `/sessions` request without a session gets a 401 Problem, checked before routing;
+- a wrong method gets a 405 Problem with an `Allow` header, and an unknown path a 404 Problem;
+- Problem Details have the same `type` URIs, and the same messages for 401, 403, 404, 422, 500 and 502;
 - `pageSize` outside 1–100 or `page` < 1 returns 400;
 - authorization checks run before the transaction opens, and tuple writes happen inside it;
 - the OAuth `state` is bound to the browser by an `oauth_state` cookie and verified before the token exchange;
-- a failed OAuth callback (bad `state`, failed token exchange) returns a 401 Problem Details;
+- `/callback` clears the `oauth_state` cookie whatever the outcome;
+- a failed OAuth callback (bad `state`, no `code`, a code Discord rejects) returns a 401 Problem Details, and a
+  Discord outage or server error a 502;
 - `GET /sessions` returns `{userId, expiration}` per session, never tokens.
 
 When a planned change lands in every template, remove its row from the table.

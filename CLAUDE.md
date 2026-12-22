@@ -102,7 +102,7 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
 4. `AccessLog`
 5. CORS
 6. Route tracking
-7. For `/api/v1/*` only: `authn.RequireSession` (302 to /login, refreshes sessions near expiry), then the kin-openapi
+7. For `/api/v1/*` only: `authn.RequireSession` (401 Problem without a session, refreshes sessions near expiry), then the kin-openapi
    request validator, then the generated strict handler
 
 The authn routes, `/health`, `/metrics` and `/swagger` are mounted outside `/api/v1`.

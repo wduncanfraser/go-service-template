@@ -312,8 +312,14 @@ A few behaviors are deliberate and worth knowing before you build on the templat
 - **Paging is bounded.** `pageSize` must be 1–100 (default 20) and `page` at least 1; anything else is a 400.
 - **Malformed ids are 404s.** A path id that isn't a UUID can't name an existing resource, so it gets the same 404
   as an unknown id.
-- **Unauthenticated API calls redirect.** They get a 302 to `/login`, which suits a browser frontend. For API clients
-  that aren't browsers, return a 401 Problem Details from `authn.RequireSession` instead.
+- **Unauthenticated API calls get a 401.** Every `/api/v1` request and `GET /sessions` without a valid session gets a
+  401 Problem Details, checked before the route, so an unknown path or wrong method is a 401 too. A frontend sends the
+  user to `/login` itself; a redirect would take its `fetch` into Discord's login page.
+- **A wrong method is a 405.** A method the path doesn't define gets a 405 Problem Details with an `Allow` header
+  listing the ones it does; an unknown path is a 404.
+- **Sign-in failures.** `/callback` answers 401 when the `state` doesn't match, consent was denied (`error`, no
+  `code`) or Discord rejects the code, and 502 when Discord can't be reached or fails. The `oauth_state` cookie is
+  cleared on every callback, since a state is single use.
 - **OAuth tokens never leave the server.** `GET /sessions` returns `{userId, expiration}` only. Tokens are stored in
   Valkey with the session and refreshed automatically when it nears expiry.
 - **Login is CSRF-protected.** The OAuth `state` is bound to the browser with a short-lived cookie and checked on
