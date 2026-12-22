@@ -29,6 +29,8 @@ type Server struct {
 	Port int `env:"PORT" envDefault:"8080"`
 	// ShutdownTimeout bounds graceful shutdown: in-flight requests get this long to finish.
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
+	// MaxBodyBytes caps an API request body; a larger one is a 413. Todo payloads are small.
+	MaxBodyBytes int64 `env:"MAX_BODY_BYTES" envDefault:"1048576"`
 }
 
 // Cors configures allowed browser origins.
@@ -97,6 +99,9 @@ func Load() (Config, error) {
 	cfg, err := env.ParseAs[Config]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
+	}
+	if cfg.Server.MaxBodyBytes <= 0 {
+		return Config{}, fmt.Errorf("SERVER_MAX_BODY_BYTES must be positive, got %d", cfg.Server.MaxBodyBytes)
 	}
 	return cfg, nil
 }

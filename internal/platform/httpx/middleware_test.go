@@ -32,5 +32,7 @@ func TestRequestID(t *testing.T) {
 	assert.Len(t, serve(""), 32, "missing ids are generated")
 	generated := serve("bad id\nwith newline")
 	assert.False(t, strings.Contains(generated, "\n"), "malformed ids are replaced")
-	assert.Len(t, serve(strings.Repeat("a", 65)), 32, "overlong ids are replaced")
+	assert.Equal(t, "A.b_c+d/e=", serve("A.b_c+d/e="), "base64 and mixed-case ids are reused")
+	assert.Equal(t, strings.Repeat("a", 128), serve(strings.Repeat("a", 128)), "128 characters are reused")
+	assert.Len(t, serve(strings.Repeat("a", 129)), 32, "overlong ids are replaced")
 }
