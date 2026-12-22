@@ -26,7 +26,7 @@ patterns a real service needs: CRUD, filtered and paginated listings, sharing, a
 | Lint | [golangci-lint v2](https://golangci-lint.run) (+ gofumpt, goimports) |
 | Image | Multi-stage build → `distroless/static:nonroot` |
 
-Tool versions (oapi-codegen, sqlc, golangci-lint) are pinned in `tools/go.mod` and run with `go tool`, so the only
+Tool versions (oapi-codegen, sqlc, golangci-lint, govulncheck, gotestsum) are pinned in `tools/go.mod` and run with `go tool`, so the only
 prerequisites are **Go** and **Docker**.
 
 ## Architecture
@@ -206,8 +206,9 @@ Or run everything, app included, with `docker compose up`.
 make build             # compile everything + bin/server
 make test              # unit tests (-race)
 make test-integration  # integration tests (Docker: Postgres, Valkey, OpenFGA via Testcontainers)
-make cover             # both, with a merged coverage profile (coverage.out)
+make cover             # both, with a merged coverage profile (coverage.out) and JUnit results (junit.xml)
 make lint              # golangci-lint (make lint-fix to auto-fix + format)
+make vuln              # known vulnerabilities in called code (govulncheck)
 make generate          # regenerate API (oapi-codegen) and DB (sqlc) code
 make contracts-lint    # lint contracts/ (Docker)
 make contracts-build   # bundle contracts/ → api/openapi/todo.yaml (Docker)
@@ -270,7 +271,11 @@ Postgres combined. Scale OpenFGA (or adopt the listing strategy above) before sc
 
 - yamllint, actionlint and the Redocly contract lint;
 - golangci-lint;
-- unit and integration tests, with coverage uploaded to Codecov (`codecov.yml`; needs a `CODECOV_TOKEN` secret);
+- [govulncheck](https://go.dev/doc/security/vuln/) against the Go vulnerability database, reporting only
+  vulnerabilities in code the server actually calls. It isn't a required check, so a newly published vulnerability
+  doesn't block unrelated PRs;
+- unit and integration tests, with coverage and test results uploaded to Codecov (`codecov.yml`; needs a
+  `CODECOV_TOKEN` secret);
 - API codegen drift: re-bundle the contracts, run oapi-codegen, then `git diff`;
 - DB codegen drift: run the migrations image (schema dump) and sqlc, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
