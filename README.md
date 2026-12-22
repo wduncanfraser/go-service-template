@@ -184,7 +184,10 @@ All settings come from environment variables:
 | `REDIS_HOST` / `_PORT` / `_PASSWORD` | `localhost` / `6379` / `valkey` |
 | `OPENFGA_APIURL` / `_STORENAME` / `_STOREID` | `http://localhost:8081` / `todo` / (unset) |
 
-Put Discord credentials in a git-ignored `.env`. Compose loads it if present.
+Signing in needs a Discord application (Discord Developer Portal → Applications) with
+`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored) and fill in the
+credentials. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
+`set -a; . ./.env; set +a`.
 
 ## Running Locally
 
