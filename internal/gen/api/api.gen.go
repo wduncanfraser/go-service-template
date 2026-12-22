@@ -18,10 +18,10 @@ import (
 
 // CreateTodoListRequest defines model for CreateTodoListRequest.
 type CreateTodoListRequest struct {
-	// Description An optional description of the Todo list.
+	// Description An optional description of the Todo list. `null` is the same as leaving it out.
 	//
 	// Example: Weekly grocery shopping items
-	Description *TodoListDescription `json:"description"`
+	Description *NullableTodoListDescription `json:"description"`
 
 	// Name The name of the Todo list.
 	//
@@ -41,6 +41,11 @@ type CreateTodoRequest struct {
 //
 // Example: 2019-08-24T14:15:22Z
 type CreatedAt = time.Time
+
+// NullableTodoListDescription An optional description of the Todo list. `null` is the same as leaving it out.
+//
+// Example: Weekly grocery shopping items
+type NullableTodoListDescription = string
 
 // PaginationMetadata Paginated Results with metadata describing the page
 type PaginationMetadata struct {
@@ -113,7 +118,7 @@ type TodoListResponse struct {
 	// Description An optional description of the Todo list.
 	//
 	// Example: Weekly grocery shopping items
-	Description *TodoListDescription `json:"description"`
+	Description *TodoListDescription `json:"description,omitempty"`
 
 	// ID The unique identifier of the Todo.
 	//
@@ -177,10 +182,10 @@ type TodoResponse struct {
 
 // UpdateTodoListRequest defines model for UpdateTodoListRequest.
 type UpdateTodoListRequest struct {
-	// Description An optional description of the Todo list.
+	// Description An optional description of the Todo list. `null` is the same as leaving it out.
 	//
 	// Example: Weekly grocery shopping items
-	Description *TodoListDescription `json:"description"`
+	Description *NullableTodoListDescription `json:"description"`
 
 	// Name The name of the Todo list.
 	//

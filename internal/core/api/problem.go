@@ -33,6 +33,8 @@ const (
 	MessageValidationFailed       = "Request validation failed"
 	MessageServerError            = "Unhandled error, please try again later"
 	MessageProviderUnavailable    = "Sign-in provider unavailable, please try again later"
+	MessageBodyTooLarge           = "Request body too large"
+	MessageUnsupportedMediaType   = "Unsupported media type"
 )
 
 // ProblemContentType is the RFC 9457 media type.
@@ -82,6 +84,20 @@ func AuthenticationRequired() *Error {
 // MethodNotAllowed is a 405 problem. The caller sets the Allow header.
 func MethodNotAllowed(detail string) *Error {
 	return &Error{Type: TypeBadRequest, Status: http.StatusMethodNotAllowed, Detail: detail}
+}
+
+// BodyTooLarge is the 413 problem for a request body over the configured limit.
+func BodyTooLarge(cause error) *Error {
+	return &Error{
+		Type: TypeBadRequest, Status: http.StatusRequestEntityTooLarge, Detail: MessageBodyTooLarge, Cause: cause,
+	}
+}
+
+// UnsupportedMediaType is the 415 problem for a body that isn't application/json.
+func UnsupportedMediaType(cause error) *Error {
+	return &Error{
+		Type: TypeBadRequest, Status: http.StatusUnsupportedMediaType, Detail: MessageUnsupportedMediaType, Cause: cause,
+	}
 }
 
 // ProviderUnavailable is the 502 problem for an upstream identity provider that failed or couldn't be

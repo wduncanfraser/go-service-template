@@ -158,10 +158,11 @@ func TestGetUpdateDeleteTodoList(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Equal(t, "Renamed", updated.Name)
 
-		resp = c.do(http.MethodPut, "/todo-lists/"+list.ID, map[string]any{"name": "Renamed", "description": nil}, &updated)
+		var cleared genapi.TodoListResponse
+		resp = c.do(http.MethodPut, "/todo-lists/"+list.ID, map[string]any{"name": "Renamed", "description": nil}, &cleared)
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Nil(t, updated.Description)
-		assert.False(t, updated.UpdatedAt.Before(updated.CreatedAt))
+		assert.Nil(t, cleared.Description)
+		assert.False(t, cleared.UpdatedAt.Before(cleared.CreatedAt))
 	})
 
 	t.Run("update 404 for unknown list", func(t *testing.T) {

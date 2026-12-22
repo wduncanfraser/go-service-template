@@ -62,7 +62,7 @@ type routerDeps struct {
 // newRouter assembles every route and the middleware around them.
 //
 // Request flow: otelhttp (server span) -> request id -> panic recovery -> access log -> CORS -> mux.
-// Under /api/v1: session check (401 without one) -> OpenAPI request validation ->
+// Under /api/v1: session check (401 without one) -> body limit (413) -> OpenAPI request validation ->
 // generated parameter binding -> feature handler.
 func newRouter(d routerDeps) (http.Handler, error) {
 	errs := api.ErrorWriter{Logger: d.logger}
@@ -85,7 +85,11 @@ func newRouter(d routerDeps) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle(APIBasePath+"/", d.authenticator.RequireSession(validator(otelhttp.RouteMiddleware(apiMux))))
+	limitBody := httpx.LimitBody(d.cfg.Server.MaxBodyBytes, func(w http.ResponseWriter, r *http.Request) {
+		errs.WriteError(w, r, api.BodyTooLarge(nil))
+	})
+	mux.Handle(APIBasePath+"/",
+		d.authenticator.RequireSession(limitBody(validator(otelhttp.RouteMiddleware(apiMux)))))
 	d.authenticator.RegisterRoutes(mux)
 	mux.Handle("GET /health", health.Handler(d.pool, d.valkey))
 	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
@@ -145,9 +149,27 @@ func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, er
 				errs.WriteError(w, r, api.NotFound("No route for "+r.Method+" "+r.URL.Path))
 				return
 			}
+			if problem := bodyProblem(err); problem != nil {
+				errs.WriteError(w, r, problem)
+				return
+			}
 			errs.WriteBadRequest(w, r, err)
 		},
 	}), nil
+}
+
+// bodyProblem picks out the body errors that aren't a 400: one over the limit (413), and a Content-Type
+// other than application/json (415). kin-openapi reports the latter only by its reason text.
+func bodyProblem(err error) *api.Error {
+	if maxBytes := new(http.MaxBytesError); errors.As(err, &maxBytes) {
+		return api.BodyTooLarge(err)
+	}
+	var reqErr *openapi3filter.RequestError
+	if errors.As(err, &reqErr) && reqErr.RequestBody != nil &&
+		strings.HasPrefix(reqErr.Reason, "header Content-Type has unexpected value") {
+		return api.UnsupportedMediaType(err)
+	}
+	return nil
 }
 
 // specMethods are the methods an API path can define.

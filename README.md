@@ -153,8 +153,8 @@ source of truth.
   This includes `http_server_request_duration_seconds`, `pgxpool_*` and Valkey pool metrics.
 - **Health.** `/health` pings Postgres and Valkey. Results are cached for 1s.
 - **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
-  carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed, generated
-  otherwise, and echoed back. The Problem Details `instance` is `urn:request:<id>`.
+  carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed (1–128 of
+  `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is `urn:request:<id>`.
 
 **Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever
 deploys the service. Opt in with the standard env vars:
@@ -173,6 +173,7 @@ All settings come from environment variables:
 | Variable | Default |
 |---|---|
 | `SERVER_PORT` / `SERVER_SHUTDOWN_TIMEOUT` | `8080` / `15s` |
+| `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB): the largest API request body; a larger one is a 413 |
 | `LOG_LEVEL` | `INFO` |
 | `CORS_ALLOWEDHOSTS` | `localhost:5173` (comma-separated) |
 | `AUTHENTICATION_SESSIONCOOKIENAME` / `AUTHENTICATION_SESSIONSIGNINGKEY` | `example-cookie-id` / dev key (hex) |
@@ -310,8 +311,11 @@ A few behaviors are deliberate and worth knowing before you build on the templat
   Rules the schema can't express, such as names over 255 characters or an empty description, are checked in the
   service and return 422 with per-field `errors`.
 - **Paging is bounded.** `pageSize` must be 1–100 (default 20) and `page` at least 1; anything else is a 400.
-- **Malformed ids are 404s.** A path id that isn't a UUID can't name an existing resource, so it gets the same 404
-  as an unknown id.
+- **Malformed ids are 404s.** A path id that isn't a hyphenated UUID (any case) can't name an existing resource, so it
+  gets the same 404 as an unknown id. The braced, URN and unhyphenated forms are refused, so each resource has one
+  URL.
+- **Bodies are bounded.** A body that isn't `application/json` is a 415, and one over `SERVER_MAX_BODY_BYTES` a 413,
+  whether or not it declares its length. An unset optional field (`description`) is omitted from responses.
 - **Unauthenticated API calls get a 401.** Every `/api/v1` request and `GET /sessions` without a valid session gets a
   401 Problem Details, checked before the route, so an unknown path or wrong method is a 401 too. A frontend sends the
   user to `/login` itself; a redirect would take its `fetch` into Discord's login page.

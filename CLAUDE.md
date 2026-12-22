@@ -58,7 +58,7 @@ constructed in `internal/app/app.go`.
 
 - **`handler.go`**: implements that feature's operations of `genapi.StrictServerInterface`.
   - It maps contract types to domain types.
-  - Path ids are parsed with `api.ParseID`; a malformed UUID returns 404.
+  - Path ids are parsed with `api.ParseID`; anything but a hyphenated UUID returns 404.
   - It returns `mapError(err)`, which converts service errors into `*api.Error`.
   - Handlers are composed into one server by embedding in `internal/app/router.go` (`apiServer`). Add new feature
     handlers there.
@@ -102,8 +102,9 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
 4. `AccessLog`
 5. CORS
 6. Route tracking
-7. For `/api/v1/*` only: `authn.RequireSession` (401 Problem without a session, refreshes sessions near expiry), then the kin-openapi
-   request validator, then the generated strict handler
+7. For `/api/v1/*` only: `authn.RequireSession` (401 Problem without a session, refreshes sessions near expiry), then
+   `httpx.LimitBody` (413 over `SERVER_MAX_BODY_BYTES`), then the kin-openapi request validator (415 for a non-JSON
+   body), then the generated strict handler
 
 The authn routes, `/health`, `/metrics` and `/swagger` are mounted outside `/api/v1`.
 
