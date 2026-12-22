@@ -16,8 +16,9 @@ const RequestIDHeader = "X-Request-Id"
 
 const requestIDBytes = 16 // 32 hex characters
 
-// validRequestID bounds what a client may supply, so ids are safe to log and echo back.
-var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+// validRequestID bounds what a client may supply, so ids are safe to log and echo back. `+/=` keep base64 ids
+// from proxies.
+var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._+/=-]{1,128}$`)
 
 type requestIDKey struct{}
 
@@ -44,6 +45,21 @@ func newRequestID() string {
 	b := make([]byte, requestIDBytes)
 	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	return hex.EncodeToString(b)
+}
+
+// LimitBody caps a request body at maxBytes. A declared Content-Length over it is refused at once with
+// tooLarge; an undeclared body is cut off at the limit, and reading past it fails with *http.MaxBytesError.
+func LimitBody(maxBytes int64, tooLarge http.HandlerFunc) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.ContentLength > maxBytes {
+				tooLarge(w, r)
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // AccessLog logs one line per request after it completes.

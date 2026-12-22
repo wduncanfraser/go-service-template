@@ -45,6 +45,8 @@ const (
 	testCookieName  = "test-session-cookie"
 	defaultTestUser = "test-user-id"
 	secondTestUser  = "test-user-id-2"
+	// testMaxBodyBytes is the default request body limit.
+	testMaxBodyBytes = 1 << 20
 	// goodRefreshToken is the only refresh token the Discord stand-in accepts.
 	goodRefreshToken = "good-refresh-token"
 	// goodAuthCode is the authorization code the Discord stand-in exchanges for a working token.
@@ -151,7 +153,7 @@ func startInfrastructure(ctx context.Context) error {
 		return err
 	}
 	env.cfg = config.Config{
-		Server: config.Server{ShutdownTimeout: time.Second},
+		Server: config.Server{ShutdownTimeout: time.Second, MaxBodyBytes: testMaxBodyBytes},
 		Authentication: config.Authentication{
 			SessionCookieName: testCookieName,
 			SessionSigningKey: testSigningKey,
@@ -356,6 +358,22 @@ func (c *client) raw(method, path string) *http.Response {
 	if c.cookie != "" {
 		req.Header.Set("Cookie", c.cookie)
 	}
+	resp, err := c.http.Do(req)
+	require.NoError(c.t, err)
+	c.t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+// createListRaw posts body to create a todo list as contentType (none when empty), for tests of the body
+// itself, and returns the response unread.
+func (c *client) createListRaw(contentType string, body io.Reader) *http.Response {
+	c.t.Helper()
+	req, err := http.NewRequest(http.MethodPost, env.server.URL+app.APIBasePath+"/todo-lists", body)
+	require.NoError(c.t, err)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.Header.Set("Cookie", c.cookie)
 	resp, err := c.http.Do(req)
 	require.NoError(c.t, err)
 	c.t.Cleanup(func() { _ = resp.Body.Close() })

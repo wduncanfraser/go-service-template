@@ -51,17 +51,17 @@ marks a deliberate difference.
 |---|---|---|---|
 | Empty `name` | 400 (spec validation at the edge) | 422 (service validation) | No: Go decodes missing fields to zero values, so it validates against the schema first; `minLength` is caught there. Missing fields are 400 in both. |
 | `detail` of a 400 for a malformed body or query | The validator's message, including the schema | The parser's message (a missing field names the generated class); paging has its own messages | Planned: the service's own messages and field names |
-| Request body that isn't JSON | 400 Problem | 415 Problem | Planned: 415 Problem |
-| `description` not set | `"description": null` | field omitted | Planned: omitted |
-| `name` length limit | counted in characters | counted in UTF-16 units (an emoji counts 2) | Planned: characters |
-| Path UUID without hyphens, in braces or as `urn:uuid:` | accepted | 404 | Planned: canonical form only |
-| Incoming `X-Request-Id` kept | up to 64 of `[A-Za-z0-9._-]` | any length of `[a-z0-9+/=-]` | Planned: one rule in all templates |
 | Request from a disallowed CORS origin | served without CORS headers | 403 | Planned: served without CORS headers |
 | OAuth client id or secret unset | starts | fails at startup | Planned: fails at startup |
 
 Behaviors that intentionally match:
 
-- a malformed path UUID returns 404;
+- a path id that isn't a hyphenated UUID (any case) returns 404;
+- a body that isn't JSON is a 415 Problem, and one over `SERVER_MAX_BODY_BYTES` (1 MiB by default) a 413 Problem,
+  with or without a Content-Length. The 413's `title` is the framework's status text: `Request Entity Too Large`
+  here, `Payload Too Large` in Kotlin;
+- `name` lengths are counted in characters, and unset optional fields are omitted from responses;
+- an incoming `X-Request-Id` is kept if it's 1–128 of `A-Z a-z 0-9 . _ + / = -`;
 - any `/api/v1` or `/sessions` request without a session gets a 401 Problem, checked before routing;
 - a wrong method gets a 405 Problem with an `Allow` header, and an unknown path a 404 Problem;
 - Problem Details have the same `type` URIs, and the same messages for 401, 403, 404, 422, 500 and 502;

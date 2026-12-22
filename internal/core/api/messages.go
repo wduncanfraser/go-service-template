@@ -30,11 +30,15 @@ func idLabel(r authorization.Resource) string {
 	}
 }
 
-// ParseID parses a path id. A malformed id can't name an existing resource, so it is reported as the
-// caller's not-found problem rather than a 400.
+// canonicalUUIDLength is the length of the hyphenated form (8-4-4-4-12), the only one a path id may take.
+const canonicalUUIDLength = 36
+
+// ParseID parses a path id. Only the canonical hyphenated form (any case) is accepted, so each resource has one
+// URL; the braced, URN and unhyphenated forms uuid.Parse also takes are refused. A malformed id can't name an
+// existing resource, so it is reported as the caller's not-found problem rather than a 400.
 func ParseID(raw string, notFound func(string) string) (uuid.UUID, error) {
 	id, err := uuid.Parse(raw)
-	if err != nil {
+	if err != nil || len(raw) != canonicalUUIDLength {
 		return uuid.Nil, NotFound(notFound(raw))
 	}
 	return id, nil
