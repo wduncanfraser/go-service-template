@@ -13,11 +13,21 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/config"
 )
 
-const (
-	discordAuthorizeURL = "https://discord.com/oauth2/authorize"
-	discordTokenURL     = "https://discord.com/api/oauth2/token" //nolint:gosec // a public URL, not a credential
-	discordIdentityURL  = "https://discord.com/api/oauth2/@me"
-)
+// DiscordEndpoints are Discord's OAuth endpoints. Tests point them at a stand-in.
+type DiscordEndpoints struct {
+	Authorize string
+	Token     string
+	Identity  string
+}
+
+// DefaultDiscordEndpoints returns Discord's production endpoints.
+func DefaultDiscordEndpoints() DiscordEndpoints {
+	return DiscordEndpoints{ //nolint:gosec // public URLs, not credentials
+		Authorize: "https://discord.com/oauth2/authorize",
+		Token:     "https://discord.com/api/oauth2/token",
+		Identity:  "https://discord.com/api/oauth2/@me",
+	}
+}
 
 // ErrOAuth means the OAuth exchange, identity lookup or token refresh failed.
 var ErrOAuth = errors.New("oauth processing failed")
@@ -30,7 +40,7 @@ type DiscordProvider struct {
 }
 
 // NewDiscordProvider builds the provider. httpClient is the shared instrumented client.
-func NewDiscordProvider(cfg config.OAuth, httpClient *http.Client) *DiscordProvider {
+func NewDiscordProvider(cfg config.OAuth, httpClient *http.Client, endpoints DiscordEndpoints) *DiscordProvider {
 	return &DiscordProvider{
 		oauth: &oauth2.Config{
 			ClientID:     cfg.ClientID,
@@ -38,13 +48,13 @@ func NewDiscordProvider(cfg config.OAuth, httpClient *http.Client) *DiscordProvi
 			RedirectURL:  cfg.CallbackURL,
 			Scopes:       []string{"identify"},
 			Endpoint: oauth2.Endpoint{
-				AuthURL:   discordAuthorizeURL,
-				TokenURL:  discordTokenURL,
+				AuthURL:   endpoints.Authorize,
+				TokenURL:  endpoints.Token,
 				AuthStyle: oauth2.AuthStyleInParams,
 			},
 		},
 		httpClient:  httpClient,
-		identityURL: discordIdentityURL,
+		identityURL: endpoints.Identity,
 	}
 }
 
