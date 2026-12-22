@@ -8,9 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 make build             # go build ./... + bin/server
 make test              # unit tests (-race)
 make test-integration  # integration tests (requires Docker; Testcontainers: Postgres, Valkey, OpenFGA)
-make cover             # unit + integration with coverage.out
+make cover             # unit + integration with coverage.out and junit.xml
 make lint              # golangci-lint v2 (config: .golangci.yml)
 make lint-fix          # auto-fix + gofumpt/goimports formatting
+make vuln              # govulncheck: known vulnerabilities in called code (CI job, not required)
 make generate-api      # oapi-codegen: api/openapi/todo.yaml → internal/gen/api
 make generate-db       # sqlc: db/migrations + db/queries → internal/gen/db (no DB needed)
 make contracts-lint    # lint OpenAPI contracts (Docker)
@@ -20,7 +21,7 @@ go test ./internal/todo -run TestApplyCompletion                              # 
 go test -tags integration -count=1 ./test/integration -run TestSharing        # single integration test
 ```
 
-Tools (oapi-codegen, sqlc, golangci-lint) are pinned in `tools/go.mod` and invoked as
+Tools (oapi-codegen, sqlc, golangci-lint, govulncheck, gotestsum) are pinned in `tools/go.mod` and invoked as
 `go tool -modfile=tools/go.mod <tool>`. Do not install them globally or add them to the root `go.mod`.
 
 ## Running Locally

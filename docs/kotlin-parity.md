@@ -25,10 +25,12 @@ Keep these identical in both repos. A change to one belongs in the other in the 
 
 Shared at runtime, not as files:
 
-- **Environment variables:** same names and defaults (`DATABASE_*`, `REDIS_*`, `OPENFGA_*`, `AUTHENTICATION_*`,
-  `CORS_ALLOWEDHOSTS`), except that Kotlin's `DATABASE_URL` default is an R2DBC URL
-  (`r2dbc:postgresql://localhost:5432/todo`). Go adds `SERVER_PORT`, `SERVER_SHUTDOWN_TIMEOUT` (15s) and `LOG_LEVEL`;
-  Kotlin's shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` (5000 ms) and `KTOR_SHUTDOWN_TIMEOUT` (15000 ms).
+- **Environment variables:** same names and defaults (`SERVER_PORT`, `LOG_LEVEL`, `DATABASE_*`, `REDIS_*`,
+  `OPENFGA_*`, `AUTHENTICATION_*`, `CORS_ALLOWEDHOSTS`), except that Kotlin's `DATABASE_URL` default is an R2DBC URL
+  (`r2dbc:postgresql://localhost:5432/todo`). Go's shutdown setting is `SERVER_SHUTDOWN_TIMEOUT` (15s); Kotlin's are
+  `KTOR_SHUTDOWN_GRACE_PERIOD` (5000 ms) and `KTOR_SHUTDOWN_TIMEOUT` (15000 ms).
+- **Logs:** one JSON object per line on stdout, with `request_id` and `trace_id` on lines written during a request.
+  Other field names follow each library (`slog` here, logstash-logback-encoder in Kotlin).
 - **Valkey session layout:** `session:<id>` and the `user:<userId>:sessions` sorted set.
 - **Database pool:** fixed size, with `DATABASE_POOLSIZE` connections as both minimum and maximum.
 - **Request ids:** a generated `X-Request-Id` is 32 hex characters.

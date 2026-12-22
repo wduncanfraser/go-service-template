@@ -77,6 +77,23 @@ jobs:
       # Same version as tools/go.mod, so CI and `make lint` agree.
       run: make lint
 
+  # Go vulnerability database. Not a required check: a new advisory fails it without any change here, and it
+  # shouldn't block unrelated pull requests. Fix it in a pull request of its own.
+  vulncheck:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    - name: Setup Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
+    - name: Check for known vulnerabilities
+      run: make vuln
+
   test:
     runs-on: ubuntu-24.04
     permissions:
@@ -97,6 +114,16 @@ jobs:
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:
         files: coverage.out
+        fail_ci_if_error: false
+        token: ${{ secrets.CODECOV_TOKEN }}
+
+    - name: Upload test results to Codecov
+      # Also after failing tests: those are the results flaky-test tracking needs.
+      if: ${{ !cancelled() }}
+      uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+      with:
+        files: junit.xml
+        report_type: test_results
         fail_ci_if_error: false
         token: ${{ secrets.CODECOV_TOKEN }}
 
