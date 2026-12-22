@@ -1,8 +1,7 @@
-ARG GO_VERSION=1.27
-
 # Stage 1: build a static binary. Module downloads are cached in their own layer.
 # The builder uses the same Debian release (trixie) as the runtime image; see the cgo note below.
-FROM golang:${GO_VERSION}-trixie AS build
+# The tag is written out so Dependabot can update it; keep it on the Go version in go.mod.
+FROM golang:1.27.5-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
