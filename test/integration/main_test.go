@@ -47,6 +47,12 @@ const (
 	secondTestUser  = "test-user-id-2"
 	// goodRefreshToken is the only refresh token the Discord stand-in accepts.
 	goodRefreshToken = "good-refresh-token"
+	// goodAuthCode is the authorization code the Discord stand-in exchanges for a working token.
+	goodAuthCode = "good-code"
+	// tokenOutageCode makes the stand-in's token endpoint fail with a 503.
+	tokenOutageCode = "token-outage"
+	// identityOutageCode is exchanged for a token that the stand-in's identity endpoint fails on.
+	identityOutageCode = "identity-outage"
 )
 
 // Same images as compose.yaml. Dependabot updates compose.yaml but can't see these strings;
@@ -173,21 +179,53 @@ func newApp(ctx context.Context, tp trace.TracerProvider) (*app.App, error) {
 	}))
 }
 
-// discordStandIn serves Discord's token endpoint for refreshes: goodRefreshToken gets a new 7-day
-// token, any other refresh token is rejected.
+// discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
+// goodRefreshToken and exchanges goodAuthCode and identityOutageCode, fails with a 503 for
+// tokenOutageCode, and rejects anything else. The identity endpoint fails with a 503 for the token
+// identityOutageCode was exchanged for.
 func discordStandIn(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/token" || r.ParseForm() != nil || r.PostForm.Get("grant_type") != "refresh_token" {
+	switch r.URL.Path {
+	case "/token":
+		discordToken(w, r)
+	case "/@me":
+		if r.Header.Get("Authorization") == "Bearer "+identityOutageCode+"-token" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"expires": time.Now().Add(7 * 24 * time.Hour),
+			"user":    map[string]string{"id": "discord-user", "username": "discord-user"},
+		})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func discordToken(w http.ResponseWriter, r *http.Request) {
+	if r.ParseForm() != nil {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if r.PostForm.Get("refresh_token") != goodRefreshToken {
+	var accessToken string
+	switch form := r.PostForm; {
+	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == goodRefreshToken:
+		accessToken = "refreshed-access-token"
+	case form.Get("grant_type") == "authorization_code" && form.Get("code") == tokenOutageCode:
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	case form.Get("grant_type") == "authorization_code" &&
+		(form.Get("code") == goodAuthCode || form.Get("code") == identityOutageCode):
+		accessToken = form.Get("code") + "-token"
+	default:
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"access_token":  "refreshed-access-token",
+		"access_token":  accessToken,
 		"token_type":    "Bearer",
 		"refresh_token": "next-refresh-token",
 		"expires_in":    int((7 * 24 * time.Hour).Seconds()),
@@ -271,7 +309,7 @@ func resetDB(t *testing.T) {
 }
 
 // client is an HTTP client for one test user. Redirects are not followed, so tests can assert on
-// the 302 to /login.
+// redirects such as the one after sign-in.
 type client struct {
 	t      *testing.T
 	http   *http.Client
@@ -308,6 +346,20 @@ func anonymousClient(t *testing.T) *client {
 	return &client{t: t, http: &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// raw sends a request to path (outside /api/v1) with the client's cookie.
+func (c *client) raw(method, path string) *http.Response {
+	c.t.Helper()
+	req, err := http.NewRequest(method, env.server.URL+path, nil)
+	require.NoError(c.t, err)
+	if c.cookie != "" {
+		req.Header.Set("Cookie", c.cookie)
+	}
+	resp, err := c.http.Do(req)
+	require.NoError(c.t, err)
+	c.t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
 }
 
 // do sends a request to /api/v1<path> with an optional JSON body and decodes a JSON response into out.

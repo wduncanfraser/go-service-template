@@ -83,17 +83,19 @@ func TestCreateTodoList(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 	})
 
-	t.Run("redirects to /login without a session cookie", func(t *testing.T) {
-		resp := anonymousClient(t).do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "x"}, nil)
-		assert.Equal(t, http.StatusFound, resp.StatusCode)
-		assert.Equal(t, "/login", resp.Header.Get("Location"))
+	t.Run("returns 401 without a session cookie", func(t *testing.T) {
+		var problem genapi.ProblemDetails
+		resp := anonymousClient(t).do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "x"}, &problem)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+		assert.Equal(t, api.TypeUnauthorized, problem.Type)
+		assert.Equal(t, api.MessageAuthenticationRequired, problem.Detail)
 	})
 
-	t.Run("redirects to /login with a forged session cookie", func(t *testing.T) {
+	t.Run("returns 401 with a forged session cookie", func(t *testing.T) {
 		forged := anonymousClient(t)
 		forged.cookie = testCookieName + "=someid/deadbeef"
 		resp := forged.do(http.MethodGet, "/todo-lists", nil, nil)
-		assert.Equal(t, http.StatusFound, resp.StatusCode)
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	})
 }
 

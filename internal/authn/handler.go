@@ -66,13 +66,14 @@ func (a *Authenticator) RegisterRoutes(mux *http.ServeMux) {
 }
 
 // RequireSession lets a request through only with a valid session, which it puts on the request
-// context; anything else is redirected to /login. A session close to expiry is refreshed first, and
+// context; anything else gets a 401 Problem Details, which a frontend can act on (a redirect would
+// send its fetch into the provider's login page). A session close to expiry is refreshed first, and
 // if the refresh fails the user has to sign in again.
 func (a *Authenticator) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, ok := a.validSession(w, r)
 		if !ok {
-			http.Redirect(w, r, loginPath, http.StatusFound)
+			a.errors.WriteError(w, r, api.AuthenticationRequired())
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(WithSession(r.Context(), session)))
@@ -137,11 +138,12 @@ func (a *Authenticator) login(w http.ResponseWriter, r *http.Request) {
 
 func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 	stateCookie, err := r.Cookie(stateCookieName)
+	// The state is single use: clear it whatever happens next.
+	a.clearCookie(w, stateCookieName)
 	if err != nil || stateCookie.Value == "" || stateCookie.Value != r.URL.Query().Get("state") {
 		a.oauthFailed(w, r, errors.New("oauth state missing or mismatched"))
 		return
 	}
-	a.clearCookie(w, stateCookieName)
 
 	code := r.URL.Query().Get("code")
 	if code == "" {
@@ -214,7 +216,13 @@ func (a *Authenticator) sessions(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
+// oauthFailed answers a failed callback: 502 when the provider was unavailable, 401 otherwise.
 func (a *Authenticator) oauthFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, ErrProviderUnavailable) {
+		a.logger.ErrorContext(r.Context(), "oauth provider unavailable", slog.Any("error", err))
+		a.errors.WriteError(w, r, api.ProviderUnavailable(err))
+		return
+	}
 	a.logger.WarnContext(r.Context(), "oauth processing failed", slog.Any("error", err))
 	a.errors.WriteError(w, r, &api.Error{
 		Type:   api.TypeUnauthorized,

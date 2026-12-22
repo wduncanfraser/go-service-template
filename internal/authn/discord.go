@@ -29,8 +29,24 @@ func DefaultDiscordEndpoints() DiscordEndpoints {
 	}
 }
 
-// ErrOAuth means the OAuth exchange, identity lookup or token refresh failed.
+// ErrOAuth means the provider rejected the OAuth exchange, identity lookup or token refresh.
 var ErrOAuth = errors.New("oauth processing failed")
+
+// ErrProviderUnavailable means the provider couldn't be reached, or answered with a server error or a
+// response that couldn't be read.
+var ErrProviderUnavailable = errors.New("oauth provider unavailable")
+
+// classifyTokenError wraps an error from the token endpoint: a 4xx answer is a rejection (ErrOAuth),
+// anything else (no answer, 5xx) means the provider is unavailable.
+func classifyTokenError(err error) error {
+	var retrieve *oauth2.RetrieveError
+	rejected := errors.As(err, &retrieve) && retrieve.Response != nil &&
+		retrieve.Response.StatusCode < http.StatusInternalServerError
+	if rejected {
+		return fmt.Errorf("%w: %w", ErrOAuth, err)
+	}
+	return fmt.Errorf("%w: %w", ErrProviderUnavailable, err)
+}
 
 // DiscordProvider performs the Discord OAuth 2.0 authorization-code flow and token refresh.
 type DiscordProvider struct {
@@ -67,7 +83,7 @@ func (p *DiscordProvider) AuthCodeURL(state string) string {
 func (p *DiscordProvider) Exchange(ctx context.Context, code string) (UserSession, error) {
 	token, err := p.oauth.Exchange(p.withClient(ctx), code)
 	if err != nil {
-		return UserSession{}, fmt.Errorf("%w: exchange code: %w", ErrOAuth, err)
+		return UserSession{}, fmt.Errorf("exchange code: %w", classifyTokenError(err))
 	}
 	identity, err := p.identity(ctx, token.AccessToken)
 	if err != nil {
@@ -94,7 +110,7 @@ func (p *DiscordProvider) Refresh(ctx context.Context, session UserSession) (Use
 	expired := &oauth2.Token{RefreshToken: *session.RefreshToken, Expiry: time.Unix(1, 0)}
 	token, err := p.oauth.TokenSource(p.withClient(ctx), expired).Token()
 	if err != nil {
-		return UserSession{}, fmt.Errorf("%w: refresh token for user %s: %w", ErrOAuth, session.UserID, err)
+		return UserSession{}, fmt.Errorf("refresh token for user %s: %w", session.UserID, classifyTokenError(err))
 	}
 	refreshed := session
 	refreshed.AccessToken = token.AccessToken
@@ -119,18 +135,21 @@ func (p *DiscordProvider) identity(ctx context.Context, accessToken string) (dis
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return discordIdentity{}, fmt.Errorf("%w: fetch identity: %w", ErrOAuth, err)
+		return discordIdentity{}, fmt.Errorf("%w: fetch identity: %w", ErrProviderUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return discordIdentity{}, fmt.Errorf("%w: fetch identity: status %d", ErrOAuth, resp.StatusCode)
+	case resp.StatusCode != http.StatusOK:
+		return discordIdentity{}, fmt.Errorf("%w: fetch identity: status %d", ErrProviderUnavailable, resp.StatusCode)
 	}
 	var identity discordIdentity
 	if err := json.NewDecoder(resp.Body).Decode(&identity); err != nil {
-		return discordIdentity{}, fmt.Errorf("%w: decode identity: %w", ErrOAuth, err)
+		return discordIdentity{}, fmt.Errorf("%w: decode identity: %w", ErrProviderUnavailable, err)
 	}
 	if identity.User.ID == "" {
-		return discordIdentity{}, fmt.Errorf("%w: identity response has no user id", ErrOAuth)
+		return discordIdentity{}, fmt.Errorf("%w: identity response has no user id", ErrProviderUnavailable)
 	}
 	return identity, nil
 }

@@ -22,14 +22,17 @@ const (
 	TypeValidationFailed = "https://example.com/errors/unprocessable-entity"
 	TypeBadRequest       = "https://example.com/errors/bad-request"
 	TypeServerError      = "https://example.com/errors/server-error"
+	TypeBadGateway       = "https://example.com/errors/bad-gateway"
 )
 
 // Fixed messages, for categories where every call site uses the same text. Categories whose detail
 // varies per call site (not found embeds the id, bad request echoes the parse failure) have none.
 const (
-	MessageUnauthorized     = "Authentication failed, please try again"
-	MessageValidationFailed = "Request validation failed"
-	MessageServerError      = "Unhandled error, please try again later"
+	MessageUnauthorized           = "Authentication failed, please try again"
+	MessageAuthenticationRequired = "Authentication required"
+	MessageValidationFailed       = "Request validation failed"
+	MessageServerError            = "Unhandled error, please try again later"
+	MessageProviderUnavailable    = "Sign-in provider unavailable, please try again later"
 )
 
 // ProblemContentType is the RFC 9457 media type.
@@ -69,6 +72,22 @@ func Forbidden(detail string) *Error {
 // Unauthorized is a 401 problem.
 func Unauthorized() *Error {
 	return &Error{Type: TypeUnauthorized, Status: http.StatusUnauthorized, Detail: MessageUnauthorized}
+}
+
+// AuthenticationRequired is the 401 problem for a request without a valid session.
+func AuthenticationRequired() *Error {
+	return &Error{Type: TypeUnauthorized, Status: http.StatusUnauthorized, Detail: MessageAuthenticationRequired}
+}
+
+// MethodNotAllowed is a 405 problem. The caller sets the Allow header.
+func MethodNotAllowed(detail string) *Error {
+	return &Error{Type: TypeBadRequest, Status: http.StatusMethodNotAllowed, Detail: detail}
+}
+
+// ProviderUnavailable is the 502 problem for an upstream identity provider that failed or couldn't be
+// reached: not the user's fault, so not a 401.
+func ProviderUnavailable(cause error) *Error {
+	return &Error{Type: TypeBadGateway, Status: http.StatusBadGateway, Detail: MessageProviderUnavailable, Cause: cause}
 }
 
 // BadRequest is a 400 problem.

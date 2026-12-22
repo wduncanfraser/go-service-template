@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/jackc/pgx/v5/pgxpool"
 	nethttpmiddleware "github.com/oapi-codegen/nethttp-middleware"
 	"github.com/redis/go-redis/v9"
@@ -59,7 +62,7 @@ type routerDeps struct {
 // newRouter assembles every route and the middleware around them.
 //
 // Request flow: otelhttp (server span) -> request id -> panic recovery -> access log -> CORS -> mux.
-// Under /api/v1: session check (302 to /login without one) -> OpenAPI request validation ->
+// Under /api/v1: session check (401 without one) -> OpenAPI request validation ->
 // generated parameter binding -> feature handler.
 func newRouter(d routerDeps) (http.Handler, error) {
 	errs := api.ErrorWriter{Logger: d.logger}
@@ -106,8 +109,9 @@ func newRouter(d routerDeps) (http.Handler, error) {
 
 // requestValidator checks every API request against the OpenAPI spec (parameter types and bounds,
 // required body fields, string lengths) before it reaches the generated binding. Violations are 400
-// Problem Details. Authentication is the session middleware's job, so the spec's security scheme is
-// accepted here as-is.
+// Problem Details; a path the spec lacks is a 404, and a method the path lacks a 405 with an Allow
+// header. Authentication is the session middleware's job, so the spec's security scheme is accepted
+// here as-is.
 func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, error) {
 	spec, err := openapi3.NewLoader().LoadFromData(apispec.TodoYAML)
 	if err != nil {
@@ -115,6 +119,13 @@ func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, er
 	}
 	if err := spec.Validate(context.Background()); err != nil {
 		return nil, fmt.Errorf("invalid openapi spec: %w", err)
+	}
+	// Route on paths alone, as the validator does with DoNotValidateServers: the spec's server URL is
+	// the local one, and APIBasePath is stripped before lookup.
+	spec.Servers = nil
+	specRouter, err := gorillamux.NewRouter(spec)
+	if err != nil {
+		return nil, fmt.Errorf("route openapi spec: %w", err)
 	}
 	return nethttpmiddleware.OapiRequestValidatorWithOptions(spec, &nethttpmiddleware.Options{
 		DoNotValidateServers: true,
@@ -125,6 +136,11 @@ func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, er
 		ErrorHandlerWithOpts: func(
 			_ context.Context, err error, w http.ResponseWriter, r *http.Request, opts nethttpmiddleware.ErrorHandlerOpts,
 		) {
+			if errors.Is(err, routers.ErrMethodNotAllowed) {
+				w.Header().Set("Allow", strings.Join(allowedMethods(specRouter, r), ", "))
+				errs.WriteError(w, r, api.MethodNotAllowed(r.Method+" isn't allowed on "+r.URL.Path))
+				return
+			}
 			if opts.StatusCode == http.StatusNotFound {
 				errs.WriteError(w, r, api.NotFound("No route for "+r.Method+" "+r.URL.Path))
 				return
@@ -132,6 +148,25 @@ func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, er
 			errs.WriteBadRequest(w, r, err)
 		},
 	}), nil
+}
+
+// specMethods are the methods an API path can define.
+var specMethods = []string{
+	http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete,
+}
+
+// allowedMethods lists the methods the spec defines for r's path, for the Allow header of a 405.
+func allowedMethods(specRouter routers.Router, r *http.Request) []string {
+	probe := r.Clone(r.Context())
+	probe.URL.Path = strings.TrimPrefix(r.URL.Path, APIBasePath)
+	var allowed []string
+	for _, method := range specMethods {
+		probe.Method = method
+		if _, _, err := specRouter.FindRoute(probe); err == nil {
+			allowed = append(allowed, method)
+		}
+	}
+	return allowed
 }
 
 func corsMiddleware(cfg config.Cors) *cors.Cors {
