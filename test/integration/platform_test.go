@@ -101,8 +101,7 @@ func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
 }
 
 // TestRequestTracing checks that database, Valkey and OpenFGA spans nest under the request's server
-// span, and that consecutive requests get separate traces (the bug the Kotlin template guards
-// against with TracingLeakNettyTest).
+// span, and that consecutive requests get separate traces.
 func TestRequestTracing(t *testing.T) {
 	resetDB(t)
 	recorder := tracetest.NewSpanRecorder()

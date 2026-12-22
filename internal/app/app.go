@@ -1,5 +1,5 @@
-// Package app wires the service together: it builds every dependency explicitly (the Go
-// counterpart of the Kotlin template's Koin modules), mounts the routes and runs the HTTP server.
+// Package app wires the service together: it builds every dependency explicitly, mounts the routes
+// and runs the HTTP server.
 package app
 
 import (

@@ -1,8 +1,7 @@
 // Package config loads application configuration from environment variables.
 //
-// Variable names deliberately match the Kotlin template's (DATABASE_URL, REDIS_HOST,
-// AUTHENTICATION_OAUTH_CLIENTID, ...) so the same .env file drives either service. The one format
-// difference is DATABASE_URL, which is a standard postgres:// URL here rather than r2dbc:postgresql://.
+// Variables are named <SECTION>_<FIELD> (DATABASE_URL, REDIS_HOST, AUTHENTICATION_OAUTH_CLIENTID, ...).
+// DATABASE_URL is a standard postgres:// URL.
 package config
 
 import (

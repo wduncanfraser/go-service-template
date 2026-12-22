@@ -31,7 +31,7 @@ func idLabel(r authorization.Resource) string {
 }
 
 // ParseID parses a path id. A malformed id can't name an existing resource, so it is reported as the
-// caller's not-found problem rather than a 400, matching the Kotlin template.
+// caller's not-found problem rather than a 400.
 func ParseID(raw string, notFound func(string) string) (uuid.UUID, error) {
 	id, err := uuid.Parse(raw)
 	if err != nil {

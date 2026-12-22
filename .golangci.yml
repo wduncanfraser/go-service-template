@@ -1,5 +1,5 @@
 ---
-# golangci-lint v2. The Go counterpart of the Kotlin template's config/detekt.yml.
+# golangci-lint v2.
 version: "2"
 
 run:
@@ -32,7 +32,7 @@ linters:
     revive:
       rules:
       - name: argument-limit
-        arguments: [6]  # ctx plus 5, mirroring detekt's 5-parameter limit
+        arguments: [6]  # ctx plus 5
       - name: exported
       - name: package-comments
       - name: var-naming

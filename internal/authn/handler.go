@@ -188,8 +188,8 @@ func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, loginPath, http.StatusFound)
 }
 
-// sessionSummary is what /sessions returns: when each of the user's sessions expires. Unlike the
-// Kotlin template, it never sends access or refresh tokens to the browser.
+// sessionSummary is what /sessions returns: when each of the user's sessions expires. Access and
+// refresh tokens stay server-side.
 type sessionSummary struct {
 	UserID     string    `json:"userId"`
 	Expiration time.Time `json:"expiration"`

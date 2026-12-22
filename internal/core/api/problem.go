@@ -86,8 +86,7 @@ func ValidationFailed(errs validation.Errors) *Error {
 	}
 }
 
-// ErrorWriter renders errors as Problem Details. It is the Go counterpart of the Kotlin template's
-// StatusPages configuration.
+// ErrorWriter renders errors as Problem Details.
 type ErrorWriter struct {
 	Logger *slog.Logger
 }
