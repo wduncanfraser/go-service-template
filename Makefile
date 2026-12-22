@@ -17,8 +17,10 @@ test-integration: ## Integration tests (Docker required: Postgres, Valkey and Op
 
 test-all: test test-integration
 
-cover: ## Unit + integration tests with a merged coverage profile (coverage.out)
-	go test -race -tags integration -count=1 -coverpkg=./internal/... -coverprofile=coverage.out ./...
+cover: ## Unit + integration tests with a merged coverage profile (coverage.out), generated code excluded
+	go test -race -tags integration -count=1 \
+		-coverpkg=$$(go list ./internal/... | grep -v /internal/gen/ | paste -sd, -) \
+		-coverprofile=coverage.out ./...
 
 lint: ## Static analysis
 	$(TOOL) golangci-lint run ./...

@@ -19,6 +19,7 @@ Keep these identical in both repos. A change to one belongs in the other in the 
 | Authorization model and provisioner | `fga/` | `fga/` |
 | k6 load test and generated client | `e2e/` (README differs only in the spec path) | `e2e/` |
 | Contract lint, YAML lint, Codecov config | `redocly.yaml`, `.yamlfmt.yaml`, `codecov.yml` | same files |
+| Compose credentials template | `.env.example` | `.env.example` |
 
 Shared at runtime, not as files:
 
