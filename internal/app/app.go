@@ -41,10 +41,29 @@ type App struct {
 	cfg       config.Config
 }
 
+// Option changes how New builds the service.
+type Option func(*options)
+
+type options struct {
+	discord authn.DiscordEndpoints
+}
+
+// WithDiscordEndpoints points the OAuth flow at other endpoints than Discord's, such as a test
+// stand-in.
+func WithDiscordEndpoints(endpoints authn.DiscordEndpoints) Option {
+	return func(o *options) { o.discord = endpoints }
+}
+
 // New builds the service: connects to Postgres, Valkey and OpenFGA (failing fast if any is
 // unreachable) and assembles the HTTP handler. tel is passed in so tests can supply in-memory
 // providers; production builds it with telemetry.New.
-func New(ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger) (*App, error) {
+func New(
+	ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger, opts ...Option,
+) (*App, error) {
+	o := options{discord: authn.DefaultDiscordEndpoints()}
+	for _, opt := range opts {
+		opt(&o)
+	}
 	signingKey, err := cfg.Authentication.SigningKey()
 	if err != nil {
 		return nil, err
@@ -71,7 +90,7 @@ func New(ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logge
 		cfg.Authentication,
 		authn.NewSigner(signingKey),
 		authn.NewSessionStore(rdb),
-		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient),
+		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient, o.discord),
 		logger,
 	)
 	todoSvc := todo.NewService(pool, todo.NewRepository(), authz)

@@ -45,6 +45,8 @@ const (
 	testCookieName  = "test-session-cookie"
 	defaultTestUser = "test-user-id"
 	secondTestUser  = "test-user-id-2"
+	// goodRefreshToken is the only refresh token the Discord stand-in accepts.
+	goodRefreshToken = "good-refresh-token"
 )
 
 // Same images as compose.yaml. Dependabot updates compose.yaml but can't see these strings;
@@ -59,6 +61,7 @@ const (
 var env struct {
 	cfg        config.Config
 	fga        *fgaclient.OpenFgaClient
+	discord    *httptest.Server
 	app        *app.App
 	server     *httptest.Server
 	terminates []func()
@@ -84,6 +87,8 @@ func run(m *testing.M) (int, error) {
 	if err := startInfrastructure(ctx); err != nil {
 		return 1, err
 	}
+	env.discord = httptest.NewServer(http.HandlerFunc(discordStandIn))
+	env.terminates = append(env.terminates, env.discord.Close)
 	a, err := newApp(ctx, nil)
 	if err != nil {
 		return 1, err
@@ -161,7 +166,32 @@ func newApp(ctx context.Context, tp trace.TracerProvider) (*app.App, error) {
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return app.New(ctx, env.cfg, tel, logger)
+	return app.New(ctx, env.cfg, tel, logger, app.WithDiscordEndpoints(authn.DiscordEndpoints{
+		Authorize: env.discord.URL + "/authorize",
+		Token:     env.discord.URL + "/token",
+		Identity:  env.discord.URL + "/@me",
+	}))
+}
+
+// discordStandIn serves Discord's token endpoint for refreshes: goodRefreshToken gets a new 7-day
+// token, any other refresh token is rejected.
+func discordStandIn(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/token" || r.ParseForm() != nil || r.PostForm.Get("grant_type") != "refresh_token" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.PostForm.Get("refresh_token") != goodRefreshToken {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"access_token":  "refreshed-access-token",
+		"token_type":    "Bearer",
+		"refresh_token": "next-refresh-token",
+		"expires_in":    int((7 * 24 * time.Hour).Seconds()),
+	})
 }
 
 // migrate applies db/migrations with dbmate, exactly as compose and CI do.
@@ -251,20 +281,27 @@ type client struct {
 // newClient signs in as userID by writing a session straight to Valkey and signing its cookie.
 func newClient(t *testing.T, userID string) *client {
 	t.Helper()
-	id := uuid.NewString()
 	refresh := "unused"
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + sessionCookie(t, userID, 7*24*time.Hour, &refresh)
+	return c
+}
+
+// sessionCookie writes a session for userID that expires after ttl and returns its signed cookie
+// value.
+func sessionCookie(t *testing.T, userID string, ttl time.Duration, refreshToken *string) string {
+	t.Helper()
+	id := uuid.NewString()
 	session := authn.UserSession{
 		UserID:       userID,
 		AccessToken:  "test-access-token",
-		RefreshToken: &refresh,
-		Expiration:   time.Now().Add(7 * 24 * time.Hour),
+		RefreshToken: refreshToken,
+		Expiration:   time.Now().Add(ttl),
 	}
 	require.NoError(t, authn.NewSessionStore(env.app.Valkey).Write(context.Background(), id, session))
 	key, err := env.cfg.Authentication.SigningKey()
 	require.NoError(t, err)
-	c := anonymousClient(t)
-	c.cookie = testCookieName + "=" + authn.NewSigner(key).Sign(id)
-	return c
+	return authn.NewSigner(key).Sign(id)
 }
 
 func anonymousClient(t *testing.T) *client {

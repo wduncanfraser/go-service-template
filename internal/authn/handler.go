@@ -70,7 +70,7 @@ func (a *Authenticator) RegisterRoutes(mux *http.ServeMux) {
 // if the refresh fails the user has to sign in again.
 func (a *Authenticator) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		session, ok := a.validSession(r)
+		session, ok := a.validSession(w, r)
 		if !ok {
 			http.Redirect(w, r, loginPath, http.StatusFound)
 			return
@@ -79,7 +79,9 @@ func (a *Authenticator) RequireSession(next http.Handler) http.Handler {
 	})
 }
 
-func (a *Authenticator) validSession(r *http.Request) (UserSession, bool) {
+// validSession returns the request's session. A refreshed session gets a new cookie, so the
+// browser keeps it until the new expiry.
+func (a *Authenticator) validSession(w http.ResponseWriter, r *http.Request) (UserSession, bool) {
 	ctx := r.Context()
 	cookie, err := r.Cookie(a.cookieName)
 	if err != nil {
@@ -112,6 +114,7 @@ func (a *Authenticator) validSession(r *http.Request) (UserSession, bool) {
 		a.logger.ErrorContext(ctx, "store refreshed session failed", slog.Any("error", err))
 		return UserSession{}, false
 	}
+	a.setSessionCookie(w, id, refreshed.Expiration)
 	return refreshed, true
 }
 
@@ -155,17 +158,22 @@ func (a *Authenticator) callback(w http.ResponseWriter, r *http.Request) {
 		a.errors.WriteError(w, r, err)
 		return
 	}
+	a.setSessionCookie(w, id, session.Expiration)
+	http.Redirect(w, r, a.postLoginURL, http.StatusFound)
+}
+
+// setSessionCookie sends the signed session id, kept by the browser until the session expires.
+func (a *Authenticator) setSessionCookie(w http.ResponseWriter, id string, expires time.Time) {
 	// Secure is set from config: true whenever the service is reached over https.
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // see above
 		Name:     a.cookieName,
 		Value:    a.signer.Sign(id),
 		Path:     "/",
-		Expires:  session.Expiration,
+		Expires:  expires,
 		HttpOnly: true,
 		Secure:   a.secureCookies,
 		SameSite: http.SameSiteLaxMode,
 	})
-	http.Redirect(w, r, a.postLoginURL, http.StatusFound)
 }
 
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
