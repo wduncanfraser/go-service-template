@@ -30,6 +30,8 @@ Shared at runtime, not as files:
   (`r2dbc:postgresql://localhost:5432/todo`). Go adds `SERVER_PORT`, `SERVER_SHUTDOWN_TIMEOUT` (15s) and `LOG_LEVEL`;
   Kotlin's shutdown settings are `KTOR_SHUTDOWN_GRACE_PERIOD` (5000 ms) and `KTOR_SHUTDOWN_TIMEOUT` (15000 ms).
 - **Valkey session layout:** `session:<id>` and the `user:<userId>:sessions` sorted set.
+- **Database pool:** fixed size, with `DATABASE_POOLSIZE` connections as both minimum and maximum.
+- **Request ids:** a generated `X-Request-Id` is 32 hex characters.
 - **Session cookie:** both sign `<id>/<hex HMAC-SHA256>` with the same default key. Kotlin percent-encodes the `/` as
   `%2F` and accepts either form; Go sends and accepts only the plain `/`. A Go session works in Kotlin, but not the
   reverse.
@@ -71,6 +73,18 @@ Behaviors that intentionally match:
 - `GET /sessions` returns `{userId, expiration}` per session, never tokens.
 
 When a planned change lands in every template, remove its row from the table.
+
+## Counterparts
+
+Where a Kotlin piece lives in Go:
+
+| Kotlin | Go |
+|---|---|
+| Koin modules (`config/Koin.kt`) | explicit construction in `internal/app/app.go` |
+| StatusPages (`config/StatusPages.kt`) | `api.ErrorWriter` (`internal/core/api/problem.go`) |
+| `resultTransactionCoroutine` | `database.InTx`: a returned error is the rollback signal, so no exception round-trip or tracing-context capture is needed |
+| konform rules (`core/validation/CommonFieldRules.kt`) | plain rule functions in `internal/core/validation` |
+| `config/detekt.yml` (5 function parameters) | `.golangci.yml` (`ctx` plus 5) |
 
 ## Not ported
 

@@ -14,7 +14,7 @@ import (
 // RequestIDHeader carries the request id in both directions.
 const RequestIDHeader = "X-Request-Id"
 
-const requestIDBytes = 16 // 32 hex characters, matching the Kotlin template's CallId length
+const requestIDBytes = 16 // 32 hex characters
 
 // validRequestID bounds what a client may supply, so ids are safe to log and echo back.
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)

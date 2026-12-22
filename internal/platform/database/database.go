@@ -24,7 +24,7 @@ type DB interface {
 
 // NewPool opens a traced pool and pings it, failing fast if the database is unreachable.
 //
-// The pool is fixed-size (min = max = PoolSize), matching the Kotlin template's R2DBC pool.
+// The pool is fixed-size (min = max = PoolSize).
 func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.URL)
 	if err != nil {
@@ -58,9 +58,8 @@ func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry)
 
 // InTx runs fn in a transaction, committing if it returns a nil error and rolling back otherwise.
 //
-// This replaces the Kotlin template's resultTransactionCoroutine: in Go a returned error already is
-// the rollback signal, so no exception round-trip or tracing-context capture is needed. fn's error is
-// returned unwrapped so callers can match it with errors.Is/As.
+// A returned error is the rollback signal. fn's error is returned unwrapped so callers can match it
+// with errors.Is/As.
 func InTx[T any](ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, error)) (T, error) {
 	return inTx(ctx, pool, pgx.TxOptions{}, fn)
 }
