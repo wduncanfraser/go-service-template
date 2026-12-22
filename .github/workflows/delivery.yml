@@ -171,7 +171,7 @@ jobs:
       with:
         go-version-file: go.mod
 
-    # sqlc reads the schema from db/migrations, so unlike jOOQ it needs no live database.
+    # sqlc reads the schema from db/migrations, so it needs no live database.
     - name: Generate database code
       run: make generate-db
 

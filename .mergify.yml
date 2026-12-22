@@ -2,8 +2,9 @@
 queue_rules:
 - name: default
   merge_method: squash
-  # Serial queue (one PR tested against latest main at a time). Kept serial to match the
-  # Kotlin template; go.sum merges cleanly, so batching could be enabled if queue time matters.
+  # Serial queue (one PR tested against latest main at a time). Batching would test several
+  # PRs together, but Dependabot PRs that touch neighbouring go.mod lines conflict when
+  # combined; enable it only if queue time matters.
   batch_size: 1
   # Routing only: any PR targeting main may enter this queue (so non-Dependabot
   # PRs can be queued manually with `@Mergifyio queue`). Automatic entry is gated

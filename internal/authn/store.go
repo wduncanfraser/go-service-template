@@ -18,7 +18,7 @@ var ErrSessionNotFound = errors.New("session not found")
 //
 // Each session is stored at "session:<session-id>" with an expiry matching its token's expiry, and
 // indexed per user in the sorted set "user:<user-id>:sessions", scored by expiry in epoch millis, so
-// a user's live sessions can be listed. This is the same key layout as the Kotlin template.
+// a user's live sessions can be listed.
 type SessionStore struct {
 	rdb redis.Cmdable
 }

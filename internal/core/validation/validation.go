@@ -1,7 +1,6 @@
 // Package validation is a small, dependency-free field validator for domain input models.
 //
-// Rules are plain functions, so shared rules (ItemName) and module-specific ones compose the same
-// way konform rules do in the Kotlin template. Usage:
+// Rules are plain functions, so shared rules (ItemName) and module-specific ones compose. Usage:
 //
 //	v := validation.New()
 //	validation.Field(v, "name", in.Name, validation.ItemName()...)

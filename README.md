@@ -87,8 +87,8 @@ error as `application/problem+json`: handler errors, request-validation failures
 ### SQL: sqlc plus squirrel
 
 Most endpoints are fixed-shape CRUD and live in `db/queries/*.sql`, compiled by sqlc into typed Go
-(`internal/gen/db`). sqlc reads the schema straight from `db/migrations`, so unlike jOOQ it needs **no live
-database** to generate code.
+(`internal/gen/db`). sqlc reads the schema straight from `db/migrations`, so it needs **no live database** to
+generate code.
 
 Endpoints whose WHERE/ORDER BY depend on the request (search, optional filters) use squirrel instead. **`GET /todos`
 is the reference example** (`internal/todo/repository.go`):
