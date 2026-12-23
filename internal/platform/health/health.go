@@ -18,7 +18,7 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// Handler reports healthy (200) only if Postgres, Valkey and OpenFGA all answer, else 503.
+// Handler reports healthy (200) only if Postgres, Redis and OpenFGA all answer, else 503.
 // Results are cached for a second so a scrape storm can't hammer the dependencies.
 func Handler(pool *pgxpool.Pool, rdb *redis.Client, openfga Pinger) http.Handler {
 	checker := health.NewChecker(
@@ -29,7 +29,7 @@ func Handler(pool *pgxpool.Pool, rdb *redis.Client, openfga Pinger) http.Handler
 			Check: func(ctx context.Context) error { return pool.Ping(ctx) },
 		}),
 		health.WithCheck(health.Check{
-			Name:  "valkey",
+			Name:  "redis",
 			Check: func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
 		}),
 		health.WithCheck(health.Check{

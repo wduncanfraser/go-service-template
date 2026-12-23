@@ -165,7 +165,7 @@ func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
 	assert.Equal(t, [2]int{1, 1}, totals)
 }
 
-// TestRequestTracing checks that database, Valkey and OpenFGA spans nest under the request's server
+// TestRequestTracing checks that database, Redis and OpenFGA spans nest under the request's server
 // span, and that consecutive requests get separate traces.
 func TestRequestTracing(t *testing.T) {
 	resetDB(t)
@@ -202,14 +202,14 @@ func TestRequestTracing(t *testing.T) {
 	assert.NotEqual(t, servers[0].SpanContext().TraceID(), servers[1].SpanContext().TraceID())
 
 	traceID := servers[0].SpanContext().TraceID()
-	var sawFGA, sawDB, sawValkey bool
+	var sawFGA, sawDB, sawRedis bool
 	for _, s := range recorder.Ended() {
 		if s.SpanContext().TraceID() != traceID {
 			continue
 		}
 		name := s.Name()
 		sawFGA = sawFGA || name == "openfga.listObjects"
-		sawValkey = sawValkey || strings.EqualFold(name, "get")
+		sawRedis = sawRedis || strings.EqualFold(name, "get")
 		for _, attr := range s.Attributes() {
 			if attr.Key == "db.system.name" || attr.Key == "db.system" {
 				sawDB = sawDB || attr.Value.AsString() == "postgresql"
@@ -218,7 +218,7 @@ func TestRequestTracing(t *testing.T) {
 	}
 	assert.True(t, sawFGA, "openfga span in request trace")
 	assert.True(t, sawDB, "postgres span in request trace")
-	assert.True(t, sawValkey, "valkey span in request trace")
+	assert.True(t, sawRedis, "redis span in request trace")
 }
 
 func TestHealthAndMetrics(t *testing.T) {
@@ -250,7 +250,7 @@ func TestStartsWhileDependenciesAreDown(t *testing.T) {
 	tel, err := telemetry.NewForTest(nil)
 	require.NoError(t, err)
 	a, err := app.New(t.Context(), cfg, tel, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	require.NoError(t, err, "startup doesn't wait for Postgres, Valkey or OpenFGA")
+	require.NoError(t, err, "startup doesn't wait for Postgres, Redis or OpenFGA")
 	t.Cleanup(func() { _ = a.Close(context.Background()) })
 
 	server := httptest.NewServer(a.Handler)
@@ -265,7 +265,7 @@ func TestStartsWhileDependenciesAreDown(t *testing.T) {
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&report))
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "not ready until they answer")
-	for _, name := range []string{"postgres", "valkey", "openfga"} {
+	for _, name := range []string{"postgres", "redis", "openfga"} {
 		assert.Equal(t, "down", report.Details[name].Status, name)
 	}
 }

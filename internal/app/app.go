@@ -20,8 +20,8 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/redisclient"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
-	"github.com/wduncanfraser/go-service-template/internal/platform/valkey"
 	"github.com/wduncanfraser/go-service-template/internal/todo"
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
 )
@@ -35,7 +35,7 @@ const (
 type App struct {
 	Handler   http.Handler
 	Pool      *pgxpool.Pool
-	Valkey    *redis.Client
+	Redis     *redis.Client
 	Telemetry *telemetry.Telemetry
 	logger    *slog.Logger
 	cfg       config.Config
@@ -54,7 +54,7 @@ func WithDiscordEndpoints(endpoints authn.DiscordEndpoints) Option {
 	return func(o *options) { o.discord = endpoints }
 }
 
-// New builds the service and assembles the HTTP handler. It doesn't wait for Postgres, Valkey or
+// New builds the service and assembles the HTTP handler. It doesn't wait for Postgres, Redis or
 // OpenFGA: each is connected on first use, and /health reports the service unready until all three
 // answer. tel is passed in so tests can supply in-memory
 // providers; production builds it with telemetry.New.
@@ -74,7 +74,7 @@ func New(
 	if err != nil {
 		return nil, err
 	}
-	rdb, err := valkey.NewClient(cfg.Redis, tel)
+	rdb, err := redisclient.New(cfg.Redis, tel)
 	if err != nil {
 		pool.Close()
 		return nil, err
@@ -102,7 +102,7 @@ func New(
 		logger:        logger,
 		telemetry:     tel,
 		pool:          pool,
-		valkey:        rdb,
+		redis:         rdb,
 		openfga:       authz,
 		authenticator: authenticator,
 		api: apiServer{
@@ -116,7 +116,7 @@ func New(
 		return nil, err
 	}
 
-	return &App{Handler: handler, Pool: pool, Valkey: rdb, Telemetry: tel, logger: logger, cfg: cfg}, nil
+	return &App{Handler: handler, Pool: pool, Redis: rdb, Telemetry: tel, logger: logger, cfg: cfg}, nil
 }
 
 // Run serves HTTP until ctx is cancelled, then shuts down gracefully: in-flight requests get
@@ -157,5 +157,5 @@ func (a *App) Run(ctx context.Context) error {
 // Close releases connections and flushes telemetry.
 func (a *App) Close(ctx context.Context) error {
 	a.Pool.Close()
-	return errors.Join(a.Valkey.Close(), a.Telemetry.Shutdown(ctx))
+	return errors.Join(a.Redis.Close(), a.Telemetry.Shutdown(ctx))
 }

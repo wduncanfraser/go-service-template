@@ -11,7 +11,7 @@ import (
 const sessionIDBytes = 32
 
 // Signer signs session ids carried in the cookie, as "<id>/<hex HMAC-SHA256(id)>", so a client
-// can't forge or guess a session id. The session data itself never leaves Valkey.
+// can't forge or guess a session id. The session data itself never leaves Redis.
 type Signer struct{ key []byte }
 
 // NewSigner returns a Signer using key.

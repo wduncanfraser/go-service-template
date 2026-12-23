@@ -14,7 +14,7 @@ import (
 // ErrSessionNotFound means no session is stored under the id.
 var ErrSessionNotFound = errors.New("session not found")
 
-// SessionStore keeps sessions in Valkey.
+// SessionStore keeps sessions in Redis.
 //
 // Each session is stored at "session:<session-id>" with an expiry matching its token's expiry, and
 // indexed per user in the sorted set "user:<user-id>:sessions", scored by expiry in epoch millis, so

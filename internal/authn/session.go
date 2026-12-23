@@ -1,4 +1,4 @@
-// Package authn handles authentication: Discord OAuth 2.0 login, server-side sessions in Valkey
+// Package authn handles authentication: Discord OAuth 2.0 login, server-side sessions in Redis
 // behind an HMAC-signed cookie, and the middleware that puts the signed-in user on the request.
 package authn
 
@@ -13,7 +13,7 @@ import (
 // token lifetime; adjust it to your provider's.
 const refreshBuffer = 24 * time.Hour
 
-// UserSession is the server-side session, stored as JSON in Valkey.
+// UserSession is the server-side session, stored as JSON in Redis.
 type UserSession struct {
 	UserID       string    `json:"userId"`
 	AccessToken  string    `json:"accessToken"`
