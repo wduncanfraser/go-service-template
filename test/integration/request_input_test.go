@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wduncanfraser/go-service-template/internal/core/api"
+	"github.com/wduncanfraser/go-service-template/internal/core/validation"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 )
 
@@ -88,4 +89,55 @@ func assertProblem(t *testing.T, resp *http.Response, status int, problemType, d
 	require.NoError(t, json.NewDecoder(resp.Body).Decode(&problem))
 	assert.Equal(t, problemType, problem.Type)
 	assert.Equal(t, detail, problem.Detail)
+}
+
+func TestContractViolationsNameTheField(t *testing.T) {
+	c := newClient(t, defaultTestUser)
+	list := createList(t, c, "violations")
+	todoPath := "/todo-lists/" + list.ID + "/todos/" + createTodo(t, c, list.ID, "todo").ID
+
+	for name, tc := range map[string]struct {
+		method, path string
+		body         any
+		want         genapi.ErrorItem
+	}{
+		"empty name":          {http.MethodPost, "/todo-lists", map[string]any{"name": ""}, body("/name", validation.CodeInvalidSize)},
+		"missing name":        {http.MethodPost, "/todo-lists", map[string]any{}, body("/name", validation.CodeFieldRequired)},
+		"name not string":     {http.MethodPost, "/todo-lists", map[string]any{"name": 5}, body("/name", validation.CodeInvalidFormat)},
+		"name null":           {http.MethodPost, "/todo-lists", map[string]any{"name": nil}, body("/name", validation.CodeInvalidFormat)},
+		"missing completed":   {http.MethodPut, todoPath, map[string]any{"name": "x"}, body("/completed", validation.CodeFieldRequired)},
+		"body not an object":  {http.MethodPost, "/todo-lists", []any{}, body("", validation.CodeInvalidFormat)},
+		"pageSize too small":  {http.MethodGet, "/todo-lists?pageSize=0", nil, param("pageSize", validation.CodeValueTooSmall)},
+		"pageSize too large":  {http.MethodGet, "/todo-lists?pageSize=101", nil, param("pageSize", validation.CodeValueTooLarge)},
+		"page too small":      {http.MethodGet, "/todo-lists?page=0", nil, param("page", validation.CodeValueTooSmall)},
+		"pageSize not number": {http.MethodGet, "/todo-lists?pageSize=abc", nil, param("pageSize", validation.CodeInvalidFormat)},
+		"completed not bool":  {http.MethodGet, "/todos?completed=maybe", nil, param("completed", validation.CodeInvalidFormat)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var problem genapi.ProblemDetails
+			resp := c.do(tc.method, tc.path, tc.body, &problem)
+			assertContractViolation(t, resp, problem, tc.want)
+		})
+	}
+
+	t.Run("body that isn't JSON", func(t *testing.T) {
+		resp := c.createListRaw("application/json", strings.NewReader(`{"name":`))
+		var problem genapi.ProblemDetails
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&problem))
+		assertContractViolation(t, resp, problem, body("", validation.CodeRequestDeserializationError))
+	})
+}
+
+var (
+	body  = api.BodyError
+	param = api.ParameterError
+)
+
+func assertContractViolation(t *testing.T, resp *http.Response, problem genapi.ProblemDetails, want genapi.ErrorItem) {
+	t.Helper()
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	assert.Equal(t, api.TypeBadRequest, problem.Type)
+	assert.Equal(t, api.MessageContractViolation, problem.Detail)
+	require.NotNil(t, problem.Errors)
+	assert.Equal(t, []genapi.ErrorItem{want}, *problem.Errors)
 }

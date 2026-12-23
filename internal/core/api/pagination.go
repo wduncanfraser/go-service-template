@@ -1,9 +1,8 @@
 package api
 
 import (
-	"fmt"
-
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
+	"github.com/wduncanfraser/go-service-template/internal/core/validation"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 )
 
@@ -14,7 +13,8 @@ const (
 )
 
 // PageParams resolves optional pageSize/page query parameters, applying defaults and rejecting
-// values outside the spec's bounds with a 400.
+// values outside the spec's bounds with a contract-violation 400. The request validator rejects them
+// first; this keeps a handler safe without it.
 func PageParams(pageSize, page *int) (size, number int, err error) {
 	size, number = DefaultPageSize, 1
 	if pageSize != nil {
@@ -23,11 +23,18 @@ func PageParams(pageSize, page *int) (size, number int, err error) {
 	if page != nil {
 		number = *page
 	}
-	if size < 1 || size > MaxPageSize {
-		return 0, 0, BadRequest(fmt.Sprintf("pageSize must be between 1 and %d", MaxPageSize), nil)
+	var items []genapi.ErrorItem
+	switch {
+	case size < 1:
+		items = append(items, ParameterError("pageSize", validation.CodeValueTooSmall))
+	case size > MaxPageSize:
+		items = append(items, ParameterError("pageSize", validation.CodeValueTooLarge))
 	}
 	if number < 1 {
-		return 0, 0, BadRequest("page must be at least 1", nil)
+		items = append(items, ParameterError("page", validation.CodeValueTooSmall))
+	}
+	if len(items) > 0 {
+		return 0, 0, ContractViolation(items, nil)
 	}
 	return size, number, nil
 }
