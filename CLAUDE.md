@@ -128,8 +128,9 @@ via `parent_list`.
 
 ### Background jobs (`internal/platform/jobs`)
 
-A hand-rolled Postgres queue (the `job` table; queries in `db/queries/job.sql`). Enqueue with `jobs.Enqueue(ctx, tx,
-kind, payload)` inside the caller's `database.InTx`, so the job commits with the change. A `jobs.Handler` runs a
+A hand-rolled Postgres queue (the `job` table; queries in `db/queries/job.sql`, run only by the package's unexported
+`jobRepository`). Services enqueue with `jobs.Enqueue(ctx, tx, kind, payload)` inside their `database.InTx`, so the
+job commits with the change; it's the only part of the queue they use. A `jobs.Handler` runs a
 `jobs.Kind`, which sets the kind's `MaxAttempts` and `Timeout` (per kind, in code; `JOBS_RETENTION`/`JOBS_POLL_INTERVAL`
 are the deployment settings); pass it to `jobs.NewWorker` in `internal/app/app.go`. Handlers must be idempotent
 (at-least-once: a lost lease reruns one). A non-zero `Interval` makes a kind recurring (one row, rescheduled after each
@@ -144,10 +145,14 @@ The two creates take an optional `Idempotency-Key` header. The handler builds a 
 `FingerprintRequests`; `render` maps the created value to its contract body) and answers with
 `api.StoredResponse(*out.Response)` when the outcome has one. The service runs its create through `idempotency.Run(ctx,
 s.idem, tx, req, create)` inside its `database.InTx` (`s.idem` is the `*idempotency.Keys` from
-`idempotency.NewKeys(repo, ttl)`), so the key row (`idempotency_key`, read and written by `idempotency.Repository`)
-commits with the resource. A key reused with a different fingerprint is `idempotency.ErrKeyReused` →
-`api.IdempotencyKeyReused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`; `idempotency.PurgeJobHandler`
-(`idempotency.purge_expired`) deletes expired rows. Semantics are in the README's Idempotency keys section.
+`idempotency.NewKeys(ttl)`), so the key row (`idempotency_key`, read and written by the unexported
+`idempotencyRepository`) commits with the resource. A key reused with a different fingerprint is
+`idempotency.ErrKeyReused` → `api.IdempotencyKeyReused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`;
+`idempotency.PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in the README's
+Idempotency keys section.
+
+Both packages keep the same boundary, as should any mechanism reused across features: export only what using it takes
+plus the caller's transaction (`db.DBTX`), and keep the repository and its row types unexported.
 
 ### Observability
 

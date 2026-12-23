@@ -334,7 +334,7 @@ func TestPurgeDeletesOnlyDeadAndOrphanedJobsPastRetention(t *testing.T) {
 	insert(flakyKind.Name, false, true) // live, and its kind is registered
 
 	worker := newWorker(t, 0, &flaky{})
-	purge := jobs.NewPurgeHandler(env.app.Pool, 24*time.Hour, worker.Kinds, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	purge := jobs.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, worker.Kinds, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.NoError(t, purge.Handle(t.Context(), nil))
 
 	rows, err := env.app.Pool.Query(t.Context(),

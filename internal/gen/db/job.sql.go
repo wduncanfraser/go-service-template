@@ -105,7 +105,7 @@ func (q *Queries) EnqueueJob(ctx context.Context, arg EnqueueJobParams) error {
 	return err
 }
 
-const jobQueueStats = `-- name: JobQueueStats :many
+const jobStats = `-- name: JobStats :many
 SELECT
     kind,
     count(*) FILTER (WHERE attempts < max_attempts AND run_at <= now()
@@ -117,24 +117,24 @@ FROM job
 GROUP BY kind
 `
 
-type JobQueueStatsRow struct {
+type JobStatsRow struct {
 	Kind       string  `db:"kind"`
 	Due        int64   `db:"due"`
 	Dead       int64   `db:"dead"`
 	LagSeconds float64 `db:"lag_seconds"`
 }
 
-// JobQueueStats is the queue's state per kind: jobs due and unclaimed, dead jobs, and how long the oldest due job
+// JobStats is the queue's state per kind: jobs due and unclaimed, dead jobs, and how long the oldest due job
 // has waited past its run_at (0 when none is due).
-func (q *Queries) JobQueueStats(ctx context.Context) ([]JobQueueStatsRow, error) {
-	rows, err := q.db.Query(ctx, jobQueueStats)
+func (q *Queries) JobStats(ctx context.Context) ([]JobStatsRow, error) {
+	rows, err := q.db.Query(ctx, jobStats)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []JobQueueStatsRow{}
+	items := []JobStatsRow{}
 	for rows.Next() {
-		var i JobQueueStatsRow
+		var i JobStatsRow
 		if err := rows.Scan(
 			&i.Kind,
 			&i.Due,

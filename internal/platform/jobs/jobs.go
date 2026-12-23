@@ -14,6 +14,8 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 )
 
@@ -66,6 +68,26 @@ type Handler interface {
 	Handle(ctx context.Context, payload json.RawMessage) error
 }
 
+// claimedJob is a job a worker has claimed. lockedUntil is its lease, and also identifies this claim: a worker that
+// finishes after its lease passed, and another worker reclaimed the job, can't then delete or reschedule it.
+type claimedJob struct {
+	id          uuid.UUID
+	kind        string
+	payload     []byte
+	attempts    int32
+	maxAttempts int32
+	lockedUntil *time.Time
+}
+
+// kindStats is the queue's state for one kind: due jobs waiting for a worker, dead jobs, and lagSeconds, how long
+// the oldest due job has waited past its run_at (0 when none is due).
+type kindStats struct {
+	kind       string
+	due        int64
+	dead       int64
+	lagSeconds float64
+}
+
 // Enqueue adds a job of kind with payload (marshaled to JSON). Pass the caller's transaction: the job then
 // exists only if that transaction commits.
 func Enqueue(ctx context.Context, q db.DBTX, kind Kind, payload any) error {
@@ -73,8 +95,7 @@ func Enqueue(ctx context.Context, q db.DBTX, kind Kind, payload any) error {
 	if err != nil {
 		return fmt.Errorf("marshal %s payload: %w", kind.Name, err)
 	}
-	params := db.EnqueueJobParams{Kind: kind.Name, Payload: data, MaxAttempts: kind.maxAttempts()}
-	if err := db.New(q).EnqueueJob(ctx, params); err != nil {
+	if err := (jobRepository{}).enqueue(ctx, q, kind, data); err != nil {
 		return fmt.Errorf("enqueue %s: %w", kind.Name, err)
 	}
 	return nil

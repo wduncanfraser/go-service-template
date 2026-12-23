@@ -174,7 +174,7 @@ func TestIdempotencyConcurrentRequestsCreateOnce(t *testing.T) {
 // The second request's claim blocks on the key the first transaction holds, then replays its response.
 func TestIdempotencyWaitsForTheTransactionHoldingTheKey(t *testing.T) {
 	resetDB(t)
-	keys := idempotency.NewKeys(idempotency.NewRepository(), time.Hour)
+	keys := idempotency.NewKeys(time.Hour)
 	req := &idempotency.Request[string]{
 		Key:    idempotency.Key{UserID: "user", Key: "key-1", Fingerprint: "fingerprint"},
 		Status: http.StatusCreated,

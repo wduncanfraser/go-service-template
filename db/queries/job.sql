@@ -44,9 +44,9 @@ DELETE FROM job
 WHERE updated_at < now() - make_interval(secs => @older_than_seconds::float8)
   AND (attempts >= max_attempts OR kind <> ALL(@registered_kinds::text[]));
 
--- JobQueueStats is the queue's state per kind: jobs due and unclaimed, dead jobs, and how long the oldest due job
+-- JobStats is the queue's state per kind: jobs due and unclaimed, dead jobs, and how long the oldest due job
 -- has waited past its run_at (0 when none is due).
--- name: JobQueueStats :many
+-- name: JobStats :many
 SELECT
     kind,
     count(*) FILTER (WHERE attempts < max_attempts AND run_at <= now()
