@@ -13,9 +13,14 @@ import (
 
 const checkTimeout = 2 * time.Second
 
-// Handler reports healthy (200) only if Postgres and Valkey both answer a ping, else 503.
+// Pinger is a dependency the health check asks whether it answers.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// Handler reports healthy (200) only if Postgres, Valkey and OpenFGA all answer, else 503.
 // Results are cached for a second so a scrape storm can't hammer the dependencies.
-func Handler(pool *pgxpool.Pool, rdb *redis.Client) http.Handler {
+func Handler(pool *pgxpool.Pool, rdb *redis.Client, openfga Pinger) http.Handler {
 	checker := health.NewChecker(
 		health.WithCacheDuration(time.Second),
 		health.WithTimeout(checkTimeout),
@@ -26,6 +31,10 @@ func Handler(pool *pgxpool.Pool, rdb *redis.Client) http.Handler {
 		health.WithCheck(health.Check{
 			Name:  "valkey",
 			Check: func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+		}),
+		health.WithCheck(health.Check{
+			Name:  "openfga",
+			Check: openfga.Ping,
 		}),
 	)
 	return health.NewHandler(checker)

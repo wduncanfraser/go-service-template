@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	fgaclient "github.com/openfga/go-sdk/client"
@@ -25,52 +27,79 @@ const maxTuplesPerWrite = 100
 // relation (can_read/can_write/can_delete) as computed by fga/authorization-model.fga from the tuples
 // written by WriteTuples/DeleteTuples.
 //
-// The store id and latest authorization model id are resolved once, in NewOpenFGAService, so
-// requests never re-resolve them.
+// The store id and latest authorization model id are resolved on first use rather than at startup, so
+// the service starts while OpenFGA is down or not yet provisioned; /health reports it unready until
+// they resolve (see Ping). A failed resolution fails that call and is retried by the next one. Once
+// resolved they're kept, so requests never re-resolve them: a new model version takes effect at the
+// next start.
 type OpenFGAService struct {
 	client  *fgaclient.OpenFgaClient
-	modelID string
+	cfg     config.OpenFGA
+	resolve sync.Mutex
+	modelID atomic.Pointer[string]
 	tracer  trace.Tracer
 	logger  *slog.Logger
 }
 
 var _ Service = (*OpenFGAService)(nil)
 
-// NewOpenFGAService resolves the store and model and returns a ready service. httpClient should be
-// the shared instrumented client: its transport emits a span per OpenFGA HTTP call, nested under the
-// logical spans this service creates.
+// NewOpenFGAService returns the service without contacting OpenFGA. httpClient should be the shared
+// instrumented client: its transport emits a span per OpenFGA HTTP call, nested under the logical
+// spans this service creates.
 func NewOpenFGAService(
-	ctx context.Context,
-	cfg config.OpenFGA,
-	httpClient *http.Client,
-	tracer trace.Tracer,
-	logger *slog.Logger,
+	cfg config.OpenFGA, httpClient *http.Client, tracer trace.Tracer, logger *slog.Logger,
 ) (*OpenFGAService, error) {
 	client, err := fgaclient.NewSdkClient(&fgaclient.ClientConfiguration{ApiUrl: cfg.APIURL, HTTPClient: httpClient})
 	if err != nil {
 		return nil, fmt.Errorf("create openfga client: %w", err)
 	}
+	return &OpenFGAService{client: client, cfg: cfg, tracer: tracer, logger: logger}, nil
+}
 
-	storeID := cfg.StoreID
+// Ping returns nil if OpenFGA answers with the store and model resolved, resolving them first if
+// they aren't yet. It backs the openfga health check.
+func (s *OpenFGAService) Ping(ctx context.Context) error {
+	if _, err := s.model(ctx); err != nil {
+		return err
+	}
+	if _, err := s.client.ReadLatestAuthorizationModel(ctx).Execute(); err != nil {
+		return fmt.Errorf("read latest openfga authorization model: %w", err)
+	}
+	return nil
+}
+
+// model returns the pinned authorization model id, resolving the store and model on first use. Every
+// call that addresses the store goes through it, since resolving is what sets the client's store.
+func (s *OpenFGAService) model(ctx context.Context) (*string, error) {
+	if id := s.modelID.Load(); id != nil {
+		return id, nil
+	}
+	s.resolve.Lock()
+	defer s.resolve.Unlock()
+	if id := s.modelID.Load(); id != nil {
+		return id, nil
+	}
+	storeID := s.cfg.StoreID
 	if storeID == "" {
 		// Store names are not unique; name resolution is a dev/test convenience. See config.OpenFGA.
-		if storeID, err = findStoreID(ctx, client, cfg.StoreName); err != nil {
+		var err error
+		if storeID, err = findStoreID(ctx, s.client, s.cfg.StoreName); err != nil {
 			return nil, err
 		}
 	}
-	if err := client.SetStoreId(storeID); err != nil {
+	if err := s.client.SetStoreId(storeID); err != nil {
 		return nil, fmt.Errorf("set openfga store id: %w", err)
 	}
-
-	model, err := client.ReadLatestAuthorizationModel(ctx).Execute()
+	model, err := s.client.ReadLatestAuthorizationModel(ctx).Execute()
 	if err != nil {
 		return nil, fmt.Errorf("read latest openfga authorization model: %w", err)
 	}
 	if model.AuthorizationModel == nil {
-		return nil, fmt.Errorf("openfga store %q has no authorization model; run provisioning first", cfg.StoreName)
+		return nil, fmt.Errorf("openfga store %q has no authorization model; run provisioning", s.cfg.StoreName)
 	}
-
-	return &OpenFGAService{client: client, modelID: model.AuthorizationModel.GetId(), tracer: tracer, logger: logger}, nil
+	id := model.AuthorizationModel.GetId()
+	s.modelID.Store(&id)
+	return &id, nil
 }
 
 func findStoreID(ctx context.Context, client *fgaclient.OpenFgaClient, name string) (string, error) {
@@ -83,7 +112,7 @@ func findStoreID(ctx context.Context, client *fgaclient.OpenFgaClient, name stri
 			return s.GetId(), nil
 		}
 	}
-	return "", fmt.Errorf("openfga store %q not found; run provisioning before starting the app", name)
+	return "", fmt.Errorf("openfga store %q not found; run provisioning", name)
 }
 
 // Check implements Service. A denied permission is followed by a can_read check, to tell "no access
@@ -129,13 +158,17 @@ func (s *OpenFGAService) check(ctx context.Context, userID string, permission Pe
 func (s *OpenFGAService) allowed(
 	ctx context.Context, userID string, permission Permission, resource Resource,
 ) (bool, error) {
+	modelID, err := s.model(ctx)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrCheckFailed, err)
+	}
 	resp, err := s.client.Check(ctx).
 		Body(fgaclient.ClientCheckRequest{
 			User:     "user:" + userID,
 			Relation: permission.Relation(),
 			Object:   fgaObject(resource),
 		}).
-		Options(fgaclient.ClientCheckOptions{AuthorizationModelId: &s.modelID}).
+		Options(fgaclient.ClientCheckOptions{AuthorizationModelId: modelID}).
 		Execute()
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", ErrCheckFailed, err)
@@ -170,13 +203,17 @@ func (s *OpenFGAService) listResourceIDs(
 	permission Permission,
 	resourceType ResourceType,
 ) ([]uuid.UUID, error) {
+	modelID, err := s.model(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCheckFailed, err)
+	}
 	resp, err := s.client.ListObjects(ctx).
 		Body(fgaclient.ClientListObjectsRequest{
 			User:     "user:" + userID,
 			Relation: permission.Relation(),
 			Type:     fgaType(resourceType),
 		}).
-		Options(fgaclient.ClientListObjectsOptions{AuthorizationModelId: &s.modelID}).
+		Options(fgaclient.ClientListObjectsOptions{AuthorizationModelId: modelID}).
 		Execute()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCheckFailed, err)
@@ -203,9 +240,13 @@ func (s *OpenFGAService) WriteTuples(ctx context.Context, tuples ...Tuple) error
 	for i, t := range tuples {
 		keys[i] = tupleKey(t)
 	}
-	_, err := s.client.Write(ctx).
+	modelID, err := s.model(ctx)
+	if err != nil {
+		return s.finish(ctx, span, fmt.Errorf("%w: %w", ErrWriteFailed, err))
+	}
+	_, err = s.client.Write(ctx).
 		Body(fgaclient.ClientWriteRequest{Writes: keys}).
-		Options(fgaclient.ClientWriteOptions{AuthorizationModelId: &s.modelID}).
+		Options(fgaclient.ClientWriteOptions{AuthorizationModelId: modelID}).
 		Execute()
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrWriteFailed, err)
@@ -223,9 +264,13 @@ func (s *OpenFGAService) DeleteTuples(ctx context.Context, tuples ...Tuple) erro
 		k := tupleKey(t)
 		keys[i] = fgaclient.ClientTupleKeyWithoutCondition{User: k.User, Relation: k.Relation, Object: k.Object}
 	}
-	_, err := s.client.Write(ctx).
+	modelID, err := s.model(ctx)
+	if err != nil {
+		return s.finish(ctx, span, fmt.Errorf("%w: %w", ErrWriteFailed, err))
+	}
+	_, err = s.client.Write(ctx).
 		Body(fgaclient.ClientWriteRequest{Deletes: keys}).
-		Options(fgaclient.ClientWriteOptions{AuthorizationModelId: &s.modelID}).
+		Options(fgaclient.ClientWriteOptions{AuthorizationModelId: modelID}).
 		Execute()
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrWriteFailed, err)
@@ -248,6 +293,10 @@ func (s *OpenFGAService) DeleteAllTuplesFor(ctx context.Context, resource Resour
 }
 
 func (s *OpenFGAService) deleteAllTuplesFor(ctx context.Context, resource Resource) error {
+	// Resolves the store the reads below are addressed to.
+	if _, err := s.model(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrWriteFailed, err)
+	}
 	// Phase 1: structural links pointing AT the resource (its children's parent links). This is the
 	// large, possibly multi-chunk set, and none of it grants anyone access to the resource itself.
 	for _, q := range structuralReadQueries(resource) {
@@ -323,10 +372,14 @@ func (s *OpenFGAService) deleteKeysChunked(ctx context.Context, keys []fgaclient
 	if len(keys) == 0 {
 		return nil
 	}
+	modelID, err := s.model(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrWriteFailed, err)
+	}
 	resp, err := s.client.Write(ctx).
 		Body(fgaclient.ClientWriteRequest{Deletes: keys}).
 		Options(fgaclient.ClientWriteOptions{
-			AuthorizationModelId: &s.modelID,
+			AuthorizationModelId: modelID,
 			Transaction:          &fgaclient.TransactionOptions{Disable: true, MaxPerChunk: maxTuplesPerWrite},
 			Conflict: fgaclient.ClientWriteConflictOptions{
 				OnMissingDeletes: fgaclient.CLIENT_WRITE_REQUEST_ON_MISSING_DELETES_IGNORE,

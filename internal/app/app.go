@@ -54,8 +54,9 @@ func WithDiscordEndpoints(endpoints authn.DiscordEndpoints) Option {
 	return func(o *options) { o.discord = endpoints }
 }
 
-// New builds the service: connects to Postgres, Valkey and OpenFGA (failing fast if any is
-// unreachable) and assembles the HTTP handler. tel is passed in so tests can supply in-memory
+// New builds the service and assembles the HTTP handler. It doesn't wait for Postgres, Valkey or
+// OpenFGA: each is connected on first use, and /health reports the service unready until all three
+// answer. tel is passed in so tests can supply in-memory
 // providers; production builds it with telemetry.New.
 func New(
 	ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger, opts ...Option,
@@ -73,13 +74,13 @@ func New(
 	if err != nil {
 		return nil, err
 	}
-	rdb, err := valkey.NewClient(ctx, cfg.Redis, tel)
+	rdb, err := valkey.NewClient(cfg.Redis, tel)
 	if err != nil {
 		pool.Close()
 		return nil, err
 	}
 	httpClient := httpx.NewClient(tel)
-	authz, err := authorization.NewOpenFGAService(ctx, cfg.OpenFGA, httpClient, tel.Tracer(), logger)
+	authz, err := authorization.NewOpenFGAService(cfg.OpenFGA, httpClient, tel.Tracer(), logger)
 	if err != nil {
 		pool.Close()
 		_ = rdb.Close()
@@ -102,6 +103,7 @@ func New(
 		telemetry:     tel,
 		pool:          pool,
 		valkey:        rdb,
+		openfga:       authz,
 		authenticator: authenticator,
 		api: apiServer{
 			todoListHandler: todolist.NewHandler(todoListSvc),

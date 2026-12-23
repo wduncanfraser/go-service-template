@@ -151,8 +151,9 @@ source of truth.
   logical `openfga.*` spans. Providers are passed explicitly, not set as OTel globals, which keeps tests isolated.
 - **Metrics.** OTel metrics plus the Go runtime and process collectors, served in Prometheus format at `/metrics`.
   This includes `http_server_request_duration_seconds`, `pgxpool_*` and Valkey pool metrics.
-- **Health.** `/health` pings Postgres and Valkey. Results are cached for 1s. The service starts while Postgres is
-  down: the pool connects in the background, and `/health` reports unready until Postgres answers.
+- **Health.** `/health` pings Postgres and Valkey, and asks OpenFGA for the store's model. Results are cached for 1s.
+  The service starts while any of them is down: each is connected on first use (the OpenFGA store and model are
+  resolved then, and kept), and `/health` reports unready until all three answer.
 - **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
   carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed (1–128 of
   `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is
