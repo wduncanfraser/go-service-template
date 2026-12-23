@@ -351,10 +351,10 @@ func anonymousClient(t *testing.T) *client {
 	}}
 }
 
-// raw sends a request to path (outside /api/v1) with the client's cookie.
-func (c *client) raw(method, path string) *http.Response {
+// get sends a GET to path (outside /api/v1) with the client's cookie.
+func (c *client) get(path string) *http.Response {
 	c.t.Helper()
-	req, err := http.NewRequest(method, env.server.URL+path, nil)
+	req, err := http.NewRequest(http.MethodGet, env.server.URL+path, nil)
 	require.NoError(c.t, err)
 	if c.cookie != "" {
 		req.Header.Set("Cookie", c.cookie)

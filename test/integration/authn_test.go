@@ -3,7 +3,10 @@
 package integration
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"sort"
 	"testing"
 	"time"
 
@@ -63,7 +66,7 @@ func TestUnauthenticatedAPICallsGet401(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s %s", tc.method, tc.path)
 	}
 
-	resp := c.raw(http.MethodGet, "/sessions")
+	resp := c.get("/sessions")
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "/sessions")
 }
 
@@ -80,7 +83,7 @@ func TestCallback(t *testing.T) {
 	callback := func(query string) *http.Response {
 		c := anonymousClient(t)
 		c.cookie = "oauth_state=" + state
-		return c.raw(http.MethodGet, "/callback?"+query)
+		return c.get("/callback?" + query)
 	}
 	stateCleared := func(t *testing.T, resp *http.Response) {
 		t.Helper()
@@ -125,4 +128,72 @@ func TestCallback(t *testing.T) {
 			stateCleared(t, resp)
 		})
 	}
+}
+
+func TestLoginBindsAStateToTheBrowser(t *testing.T) {
+	resp := anonymousClient(t).get("/login")
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	location, err := url.Parse(resp.Header.Get("Location"))
+	require.NoError(t, err)
+	assert.Equal(t, env.discord.URL+"/authorize", location.Scheme+"://"+location.Host+location.Path)
+
+	var state *http.Cookie
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == "oauth_state" {
+			state = cookie
+		}
+	}
+	require.NotNil(t, state, "state cookie set")
+	assert.Len(t, state.Value, 64)
+	assert.Equal(t, state.Value, location.Query().Get("state"), "the redirect carries the cookie's state")
+	assert.True(t, state.HttpOnly)
+	assert.Equal(t, http.SameSiteLaxMode, state.SameSite)
+	assert.Equal(t, "/", state.Path)
+	assert.Equal(t, 600, state.MaxAge)
+}
+
+func TestCallbackWithoutAStateCookieIs401(t *testing.T) {
+	resp := anonymousClient(t).get("/callback?state=abc&code=" + goodAuthCode)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.Equal(t, api.ProblemContentType, resp.Header.Get("Content-Type"))
+}
+
+func TestSessionsListsTheUsersSessionsWithoutTokens(t *testing.T) {
+	alice := "alice-" + uuid.NewString()
+	c := newClient(t, alice)
+	newClient(t, alice)
+	newClient(t, "bob-"+uuid.NewString())
+
+	resp := c.get("/sessions")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var sessions []map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&sessions))
+	require.Len(t, sessions, 2)
+	for _, session := range sessions {
+		keys := make([]string, 0, len(session))
+		for key := range session {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		assert.Equal(t, []string{"expiration", "userId"}, keys)
+		assert.Equal(t, alice, session["userId"])
+	}
+}
+
+func TestLogoutEndsTheSession(t *testing.T) {
+	c := newClient(t, defaultTestUser)
+	resp := c.get("/logout")
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	assert.Equal(t, "/login", resp.Header.Get("Location"))
+	var cleared *http.Cookie
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == testCookieName {
+			cleared = cookie
+		}
+	}
+	require.NotNil(t, cleared, "session cookie cleared")
+	assert.Equal(t, -1, cleared.MaxAge)
+
+	after := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusUnauthorized, after.StatusCode, "the stored session is gone")
 }

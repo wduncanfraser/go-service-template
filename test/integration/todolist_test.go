@@ -231,3 +231,28 @@ func TestSharing(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, viewer.do(http.MethodDelete, todoPath, nil, nil).StatusCode)
 	})
 }
+
+func TestEditorCanWriteButNotDelete(t *testing.T) {
+	resetDB(t)
+	owner := newClient(t, defaultTestUser)
+	editorID := "editor-" + uuid.NewString()
+	editor := newClient(t, editorID)
+	list := createList(t, owner, "Shared")
+	todo := createTodo(t, owner, list.ID, "Shared todo")
+	grant(t, editorID, "editor", list.ID)
+	todoPath := "/todo-lists/" + list.ID + "/todos/" + todo.ID
+
+	var renamed genapi.TodoListResponse
+	resp := editor.do(http.MethodPut, "/todo-lists/"+list.ID, genapi.UpdateTodoListRequest{Name: "Renamed"}, &renamed)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "Renamed", renamed.Name)
+	createTodo(t, editor, list.ID, "Added by the editor")
+	assert.Equal(t, http.StatusOK,
+		editor.do(http.MethodPut, todoPath, genapi.UpdateTodoRequest{Name: "Done", Completed: true}, nil).StatusCode)
+
+	var problem genapi.ProblemDetails
+	resp = editor.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, &problem)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Equal(t, fmt.Sprintf("Forbidden: missing 'can_delete' on listId=%s", list.ID), problem.Detail)
+	assert.Equal(t, http.StatusForbidden, editor.do(http.MethodDelete, todoPath, nil, nil).StatusCode)
+}

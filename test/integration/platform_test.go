@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wduncanfraser/go-service-template/internal/app"
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
@@ -55,6 +57,64 @@ func TestRepositoryErrorClassification(t *testing.T) {
 	assert.ErrorIs(t, repository.Wrap(err), repository.ErrConstraintViolation, "foreign key violation")
 
 	assert.ErrorIs(t, repository.ExpectOne(db.New(env.app.Pool).DeleteTodoList(ctx, uuid.New())), repository.ErrNotFound)
+}
+
+// failingWrites is an authorization service whose tuple writes fail; Create calls nothing else.
+type failingWrites struct{ authorization.Service }
+
+func (failingWrites) WriteTuples(context.Context, ...authorization.Tuple) error {
+	return fmt.Errorf("%w: unavailable", authorization.ErrWriteFailed)
+}
+
+func TestCreateRollsBackWhenTheOwnerTupleFails(t *testing.T) {
+	resetDB(t)
+	service := todolist.NewService(env.app.Pool, todolist.NewRepository(), failingWrites{})
+
+	_, err := service.Create(context.Background(), defaultTestUser, todolist.ForCreate{Name: "Orphan"})
+	require.ErrorIs(t, err, authorization.ErrWriteFailed)
+
+	var rows int
+	require.NoError(t, env.app.Pool.QueryRow(context.Background(), "SELECT count(*) FROM todo_list").Scan(&rows))
+	assert.Zero(t, rows, "the insert was rolled back")
+}
+
+func TestLockWaitsForTheHolderToCommit(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	id := uuid.New()
+	_, err := db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "before", CreatedByUserID: "u"})
+	require.NoError(t, err)
+
+	holder, err := env.app.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = holder.Rollback(ctx) }()
+	_, err = db.New(holder).GetTodoListForUpdate(ctx, id)
+	require.NoError(t, err)
+
+	type locked struct {
+		row db.TodoList
+		err error
+	}
+	waiter := make(chan locked, 1)
+	go func() {
+		row, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
+			return db.New(tx).GetTodoListForUpdate(ctx, id)
+		})
+		waiter <- locked{row, err}
+	}()
+	select {
+	case <-waiter:
+		t.Fatal("the second lock was granted while the first was held")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	_, err = db.New(holder).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "after", CreatedByUserID: "u"})
+	require.NoError(t, err)
+	require.NoError(t, holder.Commit(ctx))
+
+	result := <-waiter
+	require.NoError(t, result.err)
+	assert.Equal(t, "after", result.row.Name, "the waiter reads the committed row")
 }
 
 func TestLockTimeout(t *testing.T) {
