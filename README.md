@@ -261,8 +261,11 @@ with the dbmate Go library (versioned in `go.mod`).
   - It then serves the fully wired app from `httptest.Server`.
   - `newClient(t, userID)` signs in by writing a session to Valkey and signing its cookie.
   - `resetDB` truncates tables between tests.
-  - The tests cover CRUD, validation, pagination, cross-user isolation, viewer sharing (403s), tuple cleanup,
-    chunked deletes, transaction rollback, lock timeouts, tracing and metrics.
+  - A stand-in for Discord's token and identity endpoints runs in the test process, so sign-in and session refresh
+    are tested without Discord.
+  - The tests cover CRUD, validation, pagination, cross-user isolation, viewer and editor sharing, tuple cleanup,
+    chunked deletes, transaction rollback (including a failed tuple write), row locks, sign-in, refresh and logout,
+    CORS, tracing and metrics.
 
 ## Load Testing
 
