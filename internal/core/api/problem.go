@@ -12,6 +12,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/validation"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 )
 
 // Problem `type` URIs, shared by every code path that builds them so a category always reads the same.
@@ -23,6 +24,8 @@ const (
 	TypeBadRequest       = "https://example.com/errors/bad-request"
 	TypeServerError      = "https://example.com/errors/server-error"
 	TypeBadGateway       = "https://example.com/errors/bad-gateway"
+	// TypeIdempotencyKeyReused is an Idempotency-Key sent before with a different request.
+	TypeIdempotencyKeyReused = "https://example.com/errors/idempotency-key-reused"
 )
 
 // Fixed messages, for categories where every call site uses the same text. Categories whose detail
@@ -35,6 +38,7 @@ const (
 	MessageProviderUnavailable    = "Sign-in provider unavailable, please try again later"
 	MessageBodyTooLarge           = "Request body too large"
 	MessageUnsupportedMediaType   = "Unsupported media type"
+	MessageIdempotencyKeyReused   = "Idempotency key already used for a different request"
 )
 
 // ProblemContentType is the RFC 9457 media type.
@@ -114,6 +118,37 @@ func ValidationFailed(errs validation.Errors) *Error {
 		Detail: MessageValidationFailed,
 		Errors: validationItems(errs),
 	}
+}
+
+// IdempotencyKeyReused is the 422 for an Idempotency-Key used before with a different request; its item names the
+// header.
+func IdempotencyKeyReused(cause error) *Error {
+	return &Error{
+		Type:   TypeIdempotencyKeyReused,
+		Status: http.StatusUnprocessableEntity,
+		Detail: MessageIdempotencyKeyReused,
+		Errors: []genapi.ErrorItem{HeaderError(idempotency.Header, validation.CodeIdempotencyKeyReused)},
+		Cause:  cause,
+	}
+}
+
+// StoredResponse is a response an idempotency key stored: the first response to a create, sent again byte for byte.
+// It's the response object of every idempotent create.
+type StoredResponse idempotency.Response
+
+// VisitCreateTodoListResponse implements genapi.CreateTodoListResponseObject.
+func (s StoredResponse) VisitCreateTodoListResponse(w http.ResponseWriter) error { return s.write(w) }
+
+// VisitCreateTodoInListResponse implements genapi.CreateTodoInListResponseObject.
+func (s StoredResponse) VisitCreateTodoInListResponse(w http.ResponseWriter) error { return s.write(w) }
+
+func (s StoredResponse) write(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(s.Status)
+	if _, err := w.Write(s.Body); err != nil {
+		return fmt.Errorf("write stored response: %w", err)
+	}
+	return nil
 }
 
 // ErrorWriter renders errors as Problem Details.

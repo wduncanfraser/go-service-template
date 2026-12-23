@@ -28,6 +28,7 @@ type Code string
 const (
 	CodeFieldRequired               Code = "FIELD_REQUIRED"
 	CodeGenericValidationError      Code = "GENERIC_VALIDATION_ERROR"
+	CodeIdempotencyKeyReused        Code = "IDEMPOTENCY_KEY_REUSED"
 	CodeInvalidFormat               Code = "INVALID_FORMAT"
 	CodeInvalidSize                 Code = "INVALID_SIZE"
 	CodeRequestDeserializationError Code = "REQUEST_DESERIALIZATION_ERROR"

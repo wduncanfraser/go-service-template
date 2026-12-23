@@ -11,6 +11,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 )
 
@@ -31,11 +32,12 @@ type Service struct {
 	db    database.DB
 	repo  *Repository
 	authz authorization.Service
+	idem  *idempotency.Keys
 }
 
 // NewService returns a Service.
-func NewService(db database.DB, repo *Repository, authz authorization.Service) *Service {
-	return &Service{db: db, repo: repo, authz: authz}
+func NewService(db database.DB, repo *Repository, authz authorization.Service, idem *idempotency.Keys) *Service {
+	return &Service{db: db, repo: repo, authz: authz, idem: idem}
 }
 
 // List returns the page of lists the user can read, including lists shared with them. The
@@ -61,22 +63,29 @@ func (s *Service) Get(ctx context.Context, userID string, id uuid.UUID) (TodoLis
 }
 
 // Create creates a list owned by the user.
-func (s *Service) Create(ctx context.Context, userID string, in ForCreate) (TodoList, error) {
+//
+// With an idempotency Request, a retry with its key replays the first response instead of creating
+// again (idempotency.Run); the key is stored in the same transaction.
+func (s *Service) Create(
+	ctx context.Context, userID string, in ForCreate, idem *idempotency.Request[TodoList],
+) (idempotency.Outcome[TodoList], error) {
 	if err := in.Validate(); err != nil {
-		return TodoList{}, err
+		return idempotency.Outcome[TodoList]{}, err
 	}
-	return database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, error) {
-		saved, err := s.repo.Upsert(ctx, tx, in.toSave(userID))
-		if err != nil {
-			return TodoList{}, err
-		}
-		owner := authorization.UserRelation{
-			UserID: userID, Relation: authorization.RelationOwner, Resource: authorization.TodoList{ID: saved.ID},
-		}
-		if err := s.authz.WriteTuples(ctx, owner); err != nil {
-			return TodoList{}, err
-		}
-		return saved, nil
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[TodoList], error) {
+		return idempotency.Run(ctx, s.idem, tx, idem, func() (TodoList, error) {
+			saved, err := s.repo.Upsert(ctx, tx, in.toSave(userID))
+			if err != nil {
+				return TodoList{}, err
+			}
+			owner := authorization.UserRelation{
+				UserID: userID, Relation: authorization.RelationOwner, Resource: authorization.TodoList{ID: saved.ID},
+			}
+			if err := s.authz.WriteTuples(ctx, owner); err != nil {
+				return TodoList{}, err
+			}
+			return saved, nil
+		})
 	})
 }
 

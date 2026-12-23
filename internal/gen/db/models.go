@@ -8,7 +8,26 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+// Idempotency-Key values of creates that succeeded, with the response a retry replays.
+type IdempotencyKey struct {
+	// The user who sent the key; keys are scoped to their user.
+	UserID string `db:"user_id"`
+	// The Idempotency-Key header value, as sent.
+	Key string `db:"key"`
+	// The hex SHA-256 of the request's method, path and body; a retry must match it.
+	Fingerprint string `db:"fingerprint"`
+	// The status of the response a retry replays; NULL only inside the creating transaction.
+	ResponseStatus pgtype.Int4 `db:"response_status"`
+	// The body of the response a retry replays, byte for byte; NULL only inside the creating transaction.
+	ResponseBody *string `db:"response_body"`
+	// The date / time that this record was created; the key expires a TTL after it.
+	CreatedAt time.Time `db:"created_at"`
+	// The date / time that this record was last updated.
+	UpdatedAt time.Time `db:"updated_at"`
+}
 
 // Background jobs: enqueued in the caller's transaction, run by workers after commit.
 type Job struct {

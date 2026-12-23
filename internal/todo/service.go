@@ -12,6 +12,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 )
 
@@ -37,12 +38,13 @@ type Service struct {
 	db    database.DB
 	repo  *Repository
 	authz authorization.Service
+	idem  *idempotency.Keys
 	now   func() time.Time
 }
 
 // NewService returns a Service.
-func NewService(db database.DB, repo *Repository, authz authorization.Service) *Service {
-	return &Service{db: db, repo: repo, authz: authz, now: time.Now}
+func NewService(db database.DB, repo *Repository, authz authorization.Service, idem *idempotency.Keys) *Service {
+	return &Service{db: db, repo: repo, authz: authz, idem: idem, now: time.Now}
 }
 
 // ListAll returns the page of todos across every list the user can read.
@@ -84,23 +86,30 @@ func (s *Service) Get(ctx context.Context, userID string, listID, id uuid.UUID) 
 
 // Create adds a todo to a list and writes its parent_list tuple in the same transaction, so a failed
 // tuple write never leaves a committed todo nobody can reach. Requires can_write on the list.
-func (s *Service) Create(ctx context.Context, userID string, listID uuid.UUID, in ForCreate) (Todo, error) {
+//
+// With an idempotency Request, a retry with its key replays the first response instead of creating
+// again (idempotency.Run); the key is stored in the same transaction.
+func (s *Service) Create(
+	ctx context.Context, userID string, listID uuid.UUID, in ForCreate, idem *idempotency.Request[Todo],
+) (idempotency.Outcome[Todo], error) {
 	if err := in.Validate(); err != nil {
-		return Todo{}, err
+		return idempotency.Outcome[Todo]{}, err
 	}
 	err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: listID})
 	if err != nil {
-		return Todo{}, authorization.ReplaceNotFound(err, &ListNotFoundError{ID: listID})
+		return idempotency.Outcome[Todo]{}, authorization.ReplaceNotFound(err, &ListNotFoundError{ID: listID})
 	}
-	return database.InTx(ctx, s.db, func(tx pgx.Tx) (Todo, error) {
-		saved, err := s.repo.Upsert(ctx, tx, in.toSave(listID, userID))
-		if err != nil {
-			return Todo{}, err
-		}
-		if err := s.authz.WriteTuples(ctx, parentLink(saved.ID, listID)); err != nil {
-			return Todo{}, err
-		}
-		return saved, nil
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[Todo], error) {
+		return idempotency.Run(ctx, s.idem, tx, idem, func() (Todo, error) {
+			saved, err := s.repo.Upsert(ctx, tx, in.toSave(listID, userID))
+			if err != nil {
+				return Todo{}, err
+			}
+			if err := s.authz.WriteTuples(ctx, parentLink(saved.ID, listID)); err != nil {
+				return Todo{}, err
+			}
+			return saved, nil
+		})
 	})
 }
 

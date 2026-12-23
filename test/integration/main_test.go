@@ -163,7 +163,9 @@ func startInfrastructure(ctx context.Context) error {
 		Database: config.Database{URL: pgURL, User: "todo", Password: "todo", PoolSize: 5},
 		Redis:    config.Redis{Host: vkHost, Port: vkPort},
 		OpenFGA:  config.OpenFGA{APIURL: fgaURL, StoreName: "todo"},
-		LogLevel: "ERROR",
+		// The default; with none, every key would be expired.
+		Idempotency: config.Idempotency{TTL: 24 * time.Hour},
+		LogLevel:    "ERROR",
 	}
 	return nil
 }
@@ -308,7 +310,7 @@ func hostPort(rawURL string) (string, int, error) {
 // are random per test, so leftovers never collide.
 func resetDB(t *testing.T) {
 	t.Helper()
-	_, err := env.app.Pool.Exec(context.Background(), "TRUNCATE TABLE todo, todo_list, job")
+	_, err := env.app.Pool.Exec(context.Background(), "TRUNCATE TABLE todo, todo_list, job, idempotency_key")
 	require.NoError(t, err)
 }
 

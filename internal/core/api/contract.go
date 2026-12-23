@@ -36,6 +36,8 @@ func contractDetail(code validation.Code) string {
 		return "Is above the maximum."
 	case validation.CodeRequestDeserializationError:
 		return "Could not be parsed as JSON."
+	case validation.CodeIdempotencyKeyReused:
+		return "Was already used for a different request."
 	default:
 		return "Is invalid."
 	}
@@ -50,6 +52,12 @@ func BodyError(pointer string, code validation.Code) genapi.ErrorItem {
 // ParameterError is a contract violation in a query or path parameter.
 func ParameterError(name string, code validation.Code) genapi.ErrorItem {
 	return genapi.ErrorItem{Parameter: &name, Code: string(code), Detail: contractDetail(code)}
+}
+
+// HeaderError is a contract violation in a request header, or a header the request can't use (such as a reused
+// idempotency key).
+func HeaderError(name string, code validation.Code) genapi.ErrorItem {
+	return genapi.ErrorItem{Header: &name, Code: string(code), Detail: contractDetail(code)}
 }
 
 // KeywordCode is the error code for a failed JSON Schema keyword, such as "maxLength".

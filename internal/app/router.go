@@ -25,6 +25,7 @@ import (
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 	"github.com/wduncanfraser/go-service-template/internal/platform/health"
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 	"github.com/wduncanfraser/go-service-template/internal/todo"
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
@@ -90,7 +91,8 @@ func newRouter(d routerDeps) (http.Handler, error) {
 		errs.WriteError(w, r, api.BodyTooLarge(nil))
 	})
 	mux.Handle(APIBasePath+"/",
-		d.authenticator.RequireSession(limitBody(validator(otelhttp.RouteMiddleware(apiMux)))))
+		d.authenticator.RequireSession(limitBody(validator(
+			idempotency.FingerprintRequests(otelhttp.RouteMiddleware(apiMux))))))
 	d.authenticator.RegisterRoutes(mux)
 	mux.Handle("GET /health", health.Handler(d.pool, d.redis, d.openfga))
 	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
