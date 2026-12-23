@@ -20,6 +20,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 	"github.com/wduncanfraser/go-service-template/internal/platform/redisclient"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
@@ -96,10 +97,12 @@ func New(
 		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient, o.discord),
 		logger,
 	)
+	idemRepo := idempotency.NewRepository()
 	var worker *jobs.Worker
 	worker, err = jobs.NewWorker(pool, cfg.Jobs, tel, logger,
 		authorization.NewDeleteTuplesJobHandler(authz),
 		jobs.NewPurgeHandler(pool, cfg.Jobs.Retention, func() []string { return worker.Kinds() }, logger),
+		idempotency.NewPurgeJobHandler(pool, idemRepo, cfg.Idempotency.TTL, logger),
 	)
 	if err != nil {
 		pool.Close()
@@ -107,8 +110,9 @@ func New(
 		return nil, err
 	}
 
-	todoSvc := todo.NewService(pool, todo.NewRepository(), authz)
-	todoListSvc := todolist.NewService(pool, todolist.NewRepository(), authz)
+	idem := idempotency.NewKeys(idemRepo, cfg.Idempotency.TTL)
+	todoSvc := todo.NewService(pool, todo.NewRepository(), authz, idem)
+	todoListSvc := todolist.NewService(pool, todolist.NewRepository(), authz, idem)
 
 	handler, err := newRouter(routerDeps{
 		cfg:           cfg,

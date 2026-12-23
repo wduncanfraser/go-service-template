@@ -52,6 +52,7 @@ type ErrorItem struct {
 	//
 	// - `FIELD_REQUIRED`: A required field or parameter is missing
 	// - `GENERIC_VALIDATION_ERROR`: The value is invalid for a reason no other validation code describes
+	// - `IDEMPOTENCY_KEY_REUSED`: The `Idempotency-Key` was already used for a different request
 	// - `INVALID_FORMAT`: The value has the wrong type or could not be converted to the expected format
 	// - `INVALID_SIZE`: The length of the value is not within constraints
 	// - `REQUEST_DESERIALIZATION_ERROR`: The request body could not be parsed
@@ -247,6 +248,9 @@ type UpdateTodoRequest struct {
 // Example: 2020-01-13T09:25:56Z
 type UpdatedAt = time.Time
 
+// IdempotencyKey defines model for IdempotencyKey.
+type IdempotencyKey = string
+
 // PageNumber defines model for PageNumber.
 type PageNumber = int
 
@@ -296,6 +300,12 @@ type ListTodoListsParams struct {
 	Page *PageNumber `form:"page,omitempty" json:"page,omitempty"`
 }
 
+// CreateTodoListParams defines parameters for CreateTodoList.
+type CreateTodoListParams struct {
+	// IdempotencyKey Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListTodosInListParams defines parameters for ListTodosInList.
 type ListTodosInListParams struct {
 	// PageSize The number of items to return in a single request.
@@ -306,6 +316,12 @@ type ListTodosInListParams struct {
 
 	// Completed Filter for todos to only list completed vs incomplete records.
 	Completed *TodoCompleted `form:"completed,omitempty" json:"completed,omitempty"`
+}
+
+// CreateTodoInListParams defines parameters for CreateTodoInList.
+type CreateTodoInListParams struct {
+	// IdempotencyKey Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // ListTodosParams defines parameters for ListTodos.
@@ -339,7 +355,7 @@ type ServerInterface interface {
 	ListTodoLists(w http.ResponseWriter, r *http.Request, params ListTodoListsParams)
 	// CreateTodoList Create a todo list
 	// (POST /todo-lists)
-	CreateTodoList(w http.ResponseWriter, r *http.Request)
+	CreateTodoList(w http.ResponseWriter, r *http.Request, params CreateTodoListParams)
 	// DeleteTodoList Delete a todo list
 	// (DELETE /todo-lists/{list-id})
 	DeleteTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID)
@@ -354,7 +370,7 @@ type ServerInterface interface {
 	ListTodosInList(w http.ResponseWriter, r *http.Request, listID TodoListID, params ListTodosInListParams)
 	// CreateTodoInList Create a todo in a todo list
 	// (POST /todo-lists/{list-id}/todos)
-	CreateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID)
+	CreateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, params CreateTodoInListParams)
 	// DeleteTodoInList Delete a todo in a todo list
 	// (DELETE /todo-lists/{list-id}/todos/{todo-id})
 	DeleteTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID)
@@ -427,8 +443,35 @@ func (siw *ServerInterfaceWrapper) ListTodoLists(w http.ResponseWriter, r *http.
 // CreateTodoList operation middleware
 func (siw *ServerInterfaceWrapper) CreateTodoList(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateTodoListParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateTodoList(w, r)
+		siw.Handler.CreateTodoList(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -599,8 +642,32 @@ func (siw *ServerInterfaceWrapper) CreateTodoInList(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateTodoInListParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateTodoInList(w, r, listID)
+		siw.Handler.CreateTodoInList(w, r, listID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1007,7 +1074,8 @@ func (response ListTodoListsdefaultApplicationProblemPlusJSONResponse) VisitList
 }
 
 type CreateTodoListRequestObject struct {
-	Body *CreateTodoListJSONRequestBody
+	Params CreateTodoListParams
+	Body   *CreateTodoListJSONRequestBody
 }
 
 type CreateTodoListResponseObject interface {
@@ -1455,6 +1523,7 @@ func (response ListTodosInListdefaultApplicationProblemPlusJSONResponse) VisitLi
 
 type CreateTodoInListRequestObject struct {
 	ListID TodoListID `json:"list-id"`
+	Params CreateTodoInListParams
 	Body   *CreateTodoInListJSONRequestBody
 }
 
@@ -2009,8 +2078,10 @@ func (sh *strictHandler) ListTodoLists(w http.ResponseWriter, r *http.Request, p
 }
 
 // CreateTodoList operation middleware
-func (sh *strictHandler) CreateTodoList(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) CreateTodoList(w http.ResponseWriter, r *http.Request, params CreateTodoListParams) {
 	var request CreateTodoListRequestObject
+
+	request.Params = params
 
 	var body CreateTodoListJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -2152,10 +2223,11 @@ func (sh *strictHandler) ListTodosInList(w http.ResponseWriter, r *http.Request,
 }
 
 // CreateTodoInList operation middleware
-func (sh *strictHandler) CreateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID) {
+func (sh *strictHandler) CreateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, params CreateTodoInListParams) {
 	var request CreateTodoInListRequestObject
 
 	request.ListID = listID
+	request.Params = params
 
 	var body CreateTodoInListJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {

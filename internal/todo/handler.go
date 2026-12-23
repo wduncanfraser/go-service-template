@@ -3,6 +3,7 @@ package todo
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/google/uuid"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/validation"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 )
 
 // Handler implements the todo operations of the generated StrictServerInterface: GET /todos and the
@@ -73,11 +75,18 @@ func (h *Handler) CreateTodoInList(
 	if err != nil {
 		return nil, err
 	}
-	t, err := h.svc.Create(ctx, userID, listID, ForCreate{Name: req.Body.Name})
+	idem, err := idempotency.NewRequest(ctx, userID, req.Params.IdempotencyKey, http.StatusCreated, render)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.svc.Create(ctx, userID, listID, ForCreate{Name: req.Body.Name}, idem)
 	if err != nil {
 		return nil, mapError(err)
 	}
-	return genapi.CreateTodoInList201JSONResponse(toContract(t)), nil
+	if out.Response != nil {
+		return api.StoredResponse(*out.Response), nil
+	}
+	return genapi.CreateTodoInList201JSONResponse(toContract(out.Value)), nil
 }
 
 // GetTodoInList handles GET /todo-lists/{list-id}/todos/{todo-id}.
@@ -167,10 +176,15 @@ func mapError(err error) error {
 		return api.Forbidden(api.ForbiddenMessage(forbidden))
 	case errors.As(err, &invalid):
 		return api.ValidationFailed(invalid)
+	case errors.Is(err, idempotency.ErrKeyReused):
+		return api.IdempotencyKeyReused(err)
 	default:
 		return err
 	}
 }
+
+// render is the body of a create's 201, as an idempotency key stores it.
+func render(t Todo) any { return toContract(t) }
 
 func toContract(t Todo) genapi.TodoResponse {
 	return genapi.TodoResponse{

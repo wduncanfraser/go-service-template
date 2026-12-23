@@ -1,0 +1,152 @@
+// Package idempotency makes creates safe to retry. A request that sends an Idempotency-Key creates once; a retry
+// with the same key and the same request gets the first response again. The key is stored in the create's own
+// transaction, so it commits or rolls back with what was created.
+package idempotency
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Header is the header a client sends to make a create idempotent.
+const Header = "Idempotency-Key"
+
+// ErrKeyReused means the key was used before with a different request (another body, or another endpoint).
+var ErrKeyReused = errors.New("idempotency key already used for a different request")
+
+// Key is an Idempotency-Key a user sent, with the fingerprint of the request that carried it. Keys are scoped to
+// their user, so two users' identical keys are different keys.
+type Key struct {
+	UserID      string
+	Key         string
+	Fingerprint string
+}
+
+// Fingerprint is the hex SHA-256 of "METHOD path\nbody": the request path without its query string, and the body's
+// bytes as sent. A retry must match it byte for byte, so the same body re-encoded (other whitespace, other member
+// order) is a different request.
+func Fingerprint(method, path string, body []byte) string {
+	h := sha256.New()
+	h.Write([]byte(method + " " + path + "\n"))
+	h.Write(body)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Response is what a retry replays: the first request's status and body, byte for byte.
+type Response struct {
+	Status int
+	Body   []byte
+}
+
+// Request is what makes a create idempotent: the key, and the response to store for it. Render maps the created
+// value to the response body, which is stored as its JSON; it comes from the handler, so services never see API
+// types.
+type Request[T any] struct {
+	Key    Key
+	Status int
+	Render func(T) any
+}
+
+// Outcome is the result of an idempotent create.
+type Outcome[T any] struct {
+	// Value is what was created; the zero value when Replayed.
+	Value T
+	// Response is what was stored for the key: the first response, or this one. Nil for a request without a key.
+	Response *Response
+	// Replayed is true when the key was used before with the same request, and nothing was created.
+	Replayed bool
+}
+
+// Keys runs creates idempotently, with their keys in the idempotency_key table.
+type Keys struct {
+	repo *Repository
+	ttl  time.Duration
+}
+
+// NewKeys returns Keys remembered for ttl.
+func NewKeys(repo *Repository, ttl time.Duration) *Keys { return &Keys{repo: repo, ttl: ttl} }
+
+// Run runs create in tx, the caller's transaction, unless req's key was used before. With a nil req it just runs
+// create.
+//
+// A concurrent request with the same key waits for this transaction, then replays its response. A failed create
+// stores nothing (the caller rolls tx back), so its key can be retried.
+//
+// Returns an Outcome, or an error wrapping ErrKeyReused for a key used before with a different request.
+func Run[T any](
+	ctx context.Context, k *Keys, tx pgx.Tx, req *Request[T], create func() (T, error),
+) (Outcome[T], error) {
+	if req == nil {
+		v, err := create()
+		return Outcome[T]{Value: v}, err
+	}
+	replay, err := k.claim(ctx, tx, req.Key)
+	if err != nil || replay != nil {
+		return Outcome[T]{Response: replay, Replayed: replay != nil}, err
+	}
+	v, err := create()
+	if err != nil {
+		return Outcome[T]{}, err
+	}
+	body, err := json.Marshal(req.Render(v))
+	if err != nil {
+		return Outcome[T]{}, fmt.Errorf("encode response: %w", err)
+	}
+	response := Response{Status: req.Status, Body: body}
+	if err := k.repo.Complete(ctx, tx, req.Key, response); err != nil {
+		return Outcome[T]{}, fmt.Errorf("store idempotency key response: %w", err)
+	}
+	return Outcome[T]{Value: v, Response: &response}, nil
+}
+
+// claim claims key, returning nil if this request owns it now, or the response to replay if it was used before.
+func (k *Keys) claim(ctx context.Context, tx pgx.Tx, key Key) (*Response, error) {
+	owned, err := k.repo.Claim(ctx, tx, key, k.ttl)
+	if err != nil {
+		return nil, fmt.Errorf("claim idempotency key: %w", err)
+	}
+	if owned {
+		return nil, nil
+	}
+	stored, err := k.repo.Get(ctx, tx, key)
+	if err != nil {
+		return nil, fmt.Errorf("read idempotency key: %w", err)
+	}
+	if stored.Fingerprint != key.Fingerprint {
+		return nil, ErrKeyReused
+	}
+	// A committed row always has its response; one without is a row no create finished.
+	if stored.Response == nil {
+		return nil, errors.New("idempotency key has no response")
+	}
+	return stored.Response, nil
+}
+
+type fingerprintKey struct{}
+
+// WithFingerprint returns ctx carrying the fingerprint of the request it belongs to.
+func WithFingerprint(ctx context.Context, fingerprint string) context.Context {
+	return context.WithValue(ctx, fingerprintKey{}, fingerprint)
+}
+
+// NewRequest returns the Request for a create whose user sent key (nil when they sent none, which gives a nil
+// Request), with the fingerprint FingerprintRequests put in ctx, and the status and body (render) to store.
+func NewRequest[T any](
+	ctx context.Context, userID string, key *string, status int, render func(T) any,
+) (*Request[T], error) {
+	if key == nil {
+		return nil, nil
+	}
+	fingerprint, ok := ctx.Value(fingerprintKey{}).(string)
+	if !ok {
+		return nil, errors.New("idempotency: no request fingerprint; is FingerprintRequests installed?")
+	}
+	return &Request[T]{Key: Key{UserID: userID, Key: *key, Fingerprint: fingerprint}, Status: status, Render: render}, nil
+}

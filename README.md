@@ -181,7 +181,8 @@ follow-up is lost.
   up, or none are running) and on `increase(jobs_runs_total{outcome="dead"}[5m]) > 0`.
 
 Times come from the database (`now()`), so replicas with skewed clocks agree on what's due. Jobs today:
-`authorization.delete_tuples` (see [Authorization](#authorization)) and `jobs.purge_dead`.
+`authorization.delete_tuples` (see [Authorization](#authorization)), `jobs.purge_dead` and `idempotency.purge_expired`
+(see [Idempotency keys](#idempotency-keys)).
 
 ### Operating jobs
 
@@ -214,6 +215,33 @@ an idle replica runs a claim query per loop each poll interval, and slow jobs ca
 kinds. At scale, use one poller per replica that claims up to its free slots in one query, per-kind concurrency limits
 or separate queues, and `LISTEN`/`NOTIFY` to wake idle workers on enqueue. A dedicated queue library or a message broker
 may serve better than growing this one.
+
+## Idempotency keys
+
+The creates (`POST /api/v1/todo-lists` and `POST /api/v1/todo-lists/{list-id}/todos`) take an optional `Idempotency-Key`
+header, so a client that times out can retry without creating twice. A client sends a new unique value, such as a UUID,
+for each create and the same value on each retry of it.
+
+- **Replay.** The first request with a key creates the resource. A retry with the same key and the same request gets the
+  first response back, the same status and the same bytes, and creates nothing. A request without the header behaves as
+  before.
+- **Same request.** A request is identified by a fingerprint: the SHA-256 of its method, path and body bytes. Reusing a
+  key with another body, or on another endpoint, is a 422 (`idempotency-key-reused`) whose error item names the header.
+  The body is compared byte for byte, so a retry must resend the body it sent, not re-encode it: other whitespace or
+  member order is a different request.
+- **Scope.** Keys belong to the signed-in user: two users' identical keys don't collide.
+- **Same transaction.** The key is stored in the create's own transaction (`internal/platform/idempotency`), so the key
+  and the resource commit together or not at all. A request that fails (a 404, a 500, a validation error) stores
+  nothing, and its key can be retried. A retry that arrives while the first request is still running waits for it to
+  commit, then gets its response; the wait holds a pooled database connection.
+- **Expiry.** A key is remembered for `IDEMPOTENCY_TTL` (default `24h`); after that it's new again. The hourly
+  `idempotency.purge_expired` job deletes expired keys.
+- **Order.** Validation and the authorization check run before the key is looked at, as for any create, so a retry after
+  the user lost access to the list is a 404, not a replay.
+
+A service makes a create idempotent by running it through `idempotency.Run` inside its transaction, with the
+`idempotency.Request` its handler built from the header (`idempotency.NewRequest`); the handler answers with the stored
+response (`api.StoredResponse`) when there is one.
 
 ## Observability
 
@@ -259,6 +287,7 @@ All settings come from environment variables:
 | `JOBS_WORKERS` | `2` (`0` runs no [background jobs](#background-jobs)) |
 | `JOBS_RETENTION` | `336h`: how long a dead or orphaned job is kept (14 days) |
 | `JOBS_POLL_INTERVAL` | `1s`: how long an idle job worker waits before looking again |
+| `IDEMPOTENCY_TTL` | `24h`: how long an `Idempotency-Key` is remembered; a retry after this creates again |
 | `OTEL_TRACES_EXPORTER` | `none`; `otlp` to export spans (see [Observability](#observability)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` | `http://localhost:4318` / `http/protobuf` |
 | `OTEL_SERVICE_NAME` | `go-service-template` |
@@ -405,6 +434,9 @@ A few behaviors are deliberate and worth knowing before you build on the templat
   doesn't match the API specification` and its items have a fixed `detail` per code, in the service's own words: the
   validator's message, which quotes the schema, is logged, never returned. A 422's items carry the rule's own message,
   such as `Must have at most 255 characters.` from the service.
+- **Retries of a create are safe with an `Idempotency-Key`.** A key reused for a different request is a 422
+  (`idempotency-key-reused`), and one that's empty or over 255 characters a 400; see [Idempotency
+  keys](#idempotency-keys).
 - **Paging is bounded.** `pageSize` must be 1–100 (default 20) and `page` at least 1; anything else is a 400.
 - **Malformed ids are 404s.** A path id that isn't a hyphenated UUID (any case) can't name an existing resource, so it
   gets the same 404 as an unknown id. The braced, URN and unhyphenated forms are refused, so each resource has one

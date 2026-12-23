@@ -22,6 +22,7 @@ type Config struct {
 	Redis          Redis          `envPrefix:"REDIS_"`
 	OpenFGA        OpenFGA        `envPrefix:"OPENFGA_"`
 	Jobs           Jobs           `envPrefix:"JOBS_"`
+	Idempotency    Idempotency    `envPrefix:"IDEMPOTENCY_"`
 	// LogLevel is a log/slog level name: DEBUG, INFO, WARN or ERROR.
 	LogLevel string `env:"LOG_LEVEL" envDefault:"INFO"`
 }
@@ -97,6 +98,12 @@ type Jobs struct {
 	PollInterval time.Duration `env:"POLL_INTERVAL" envDefault:"1s"`
 }
 
+// Idempotency configures Idempotency-Key handling.
+type Idempotency struct {
+	// TTL is how long an Idempotency-Key is remembered; a retry after this creates again.
+	TTL time.Duration `env:"TTL" envDefault:"24h"`
+}
+
 // OpenFGA configures the authorization store.
 //
 // StoreID, when set, is used directly and is the recommended way to point at a store: OpenFGA store
@@ -124,6 +131,9 @@ func Load() (Config, error) {
 	if cfg.Jobs.Retention <= 0 || cfg.Jobs.PollInterval <= 0 {
 		return Config{}, fmt.Errorf("JOBS_RETENTION and JOBS_POLL_INTERVAL must be positive, got %s and %s",
 			cfg.Jobs.Retention, cfg.Jobs.PollInterval)
+	}
+	if cfg.Idempotency.TTL <= 0 {
+		return Config{}, fmt.Errorf("IDEMPOTENCY_TTL must be positive, got %s", cfg.Idempotency.TTL)
 	}
 	for _, host := range cfg.Cors.AllowedHosts {
 		if strings.Contains(host, "*") {

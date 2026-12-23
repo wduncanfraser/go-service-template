@@ -106,7 +106,8 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
 6. Route tracking
 7. For `/api/v1/*` only: `authn.RequireSession` (401 Problem without a session, refreshes sessions near expiry), then
    `httpx.LimitBody` (413 over `SERVER_MAX_BODY_BYTES`), then the kin-openapi request validator (415 for a non-JSON
-   body), then the generated strict handler
+   body), then `idempotency.FingerprintRequests` (for a request with an `Idempotency-Key`), then the generated strict
+   handler
 
 The authn routes, `/health`, `/metrics` and `/swagger` are mounted outside `/api/v1`.
 
@@ -135,6 +136,18 @@ are the deployment settings); pass it to `jobs.NewWorker` in `internal/app/app.g
 run). `App.Run` runs the workers, which sample the queue into the `jobs.due`/`jobs.dead`/`jobs.lag` gauges;
 `JOBS_WORKERS=0` runs none (integration tests call `runDueJobs(t)` instead). Semantics are in the README's Background
 jobs section.
+
+### Idempotency keys (`internal/platform/idempotency`)
+
+The two creates take an optional `Idempotency-Key` header. The handler builds a `*idempotency.Request` with
+`idempotency.NewRequest(ctx, userID, req.Params.IdempotencyKey, http.StatusCreated, render)` (the fingerprint comes from
+`FingerprintRequests`; `render` maps the created value to its contract body) and answers with
+`api.StoredResponse(*out.Response)` when the outcome has one. The service runs its create through `idempotency.Run(ctx,
+s.idem, tx, req, create)` inside its `database.InTx` (`s.idem` is the `*idempotency.Keys` from
+`idempotency.NewKeys(repo, ttl)`), so the key row (`idempotency_key`, read and written by `idempotency.Repository`)
+commits with the resource. A key reused with a different fingerprint is `idempotency.ErrKeyReused` →
+`api.IdempotencyKeyReused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`; `idempotency.PurgeJobHandler`
+(`idempotency.purge_expired`) deletes expired rows. Semantics are in the README's Idempotency keys section.
 
 ### Observability
 
