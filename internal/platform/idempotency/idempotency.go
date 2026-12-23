@@ -45,6 +45,13 @@ type Response struct {
 	Body   []byte
 }
 
+// storedKey is a key as a retry finds it: the first request's fingerprint, and the response to replay (nil
+// for a row no create finished).
+type storedKey struct {
+	Fingerprint string
+	Response    *Response
+}
+
 // Request is what makes a create idempotent: the key, and the response to store for it. Render maps the created
 // value to the response body, which is stored as its JSON; it comes from the handler, so services never see API
 // types.
@@ -66,12 +73,12 @@ type Outcome[T any] struct {
 
 // Keys runs creates idempotently, with their keys in the idempotency_key table.
 type Keys struct {
-	repo *Repository
+	repo idempotencyRepository
 	ttl  time.Duration
 }
 
 // NewKeys returns Keys remembered for ttl.
-func NewKeys(repo *Repository, ttl time.Duration) *Keys { return &Keys{repo: repo, ttl: ttl} }
+func NewKeys(ttl time.Duration) *Keys { return &Keys{ttl: ttl} }
 
 // Run runs create in tx, the caller's transaction, unless req's key was used before. With a nil req it just runs
 // create.
@@ -100,7 +107,7 @@ func Run[T any](
 		return Outcome[T]{}, fmt.Errorf("encode response: %w", err)
 	}
 	response := Response{Status: req.Status, Body: body}
-	if err := k.repo.Complete(ctx, tx, req.Key, response); err != nil {
+	if err := k.repo.complete(ctx, tx, req.Key, response); err != nil {
 		return Outcome[T]{}, fmt.Errorf("store idempotency key response: %w", err)
 	}
 	return Outcome[T]{Value: v, Response: &response}, nil
@@ -108,14 +115,14 @@ func Run[T any](
 
 // claim claims key, returning nil if this request owns it now, or the response to replay if it was used before.
 func (k *Keys) claim(ctx context.Context, tx pgx.Tx, key Key) (*Response, error) {
-	owned, err := k.repo.Claim(ctx, tx, key, k.ttl)
+	owned, err := k.repo.claim(ctx, tx, key, k.ttl)
 	if err != nil {
 		return nil, fmt.Errorf("claim idempotency key: %w", err)
 	}
 	if owned {
 		return nil, nil
 	}
-	stored, err := k.repo.Get(ctx, tx, key)
+	stored, err := k.repo.get(ctx, tx, key)
 	if err != nil {
 		return nil, fmt.Errorf("read idempotency key: %w", err)
 	}

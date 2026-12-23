@@ -97,12 +97,11 @@ func New(
 		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient, o.discord),
 		logger,
 	)
-	idemRepo := idempotency.NewRepository()
 	var worker *jobs.Worker
 	worker, err = jobs.NewWorker(pool, cfg.Jobs, tel, logger,
 		authorization.NewDeleteTuplesJobHandler(authz),
-		jobs.NewPurgeHandler(pool, cfg.Jobs.Retention, func() []string { return worker.Kinds() }, logger),
-		idempotency.NewPurgeJobHandler(pool, idemRepo, cfg.Idempotency.TTL, logger),
+		jobs.NewPurgeJobHandler(pool, cfg.Jobs.Retention, func() []string { return worker.Kinds() }, logger),
+		idempotency.NewPurgeJobHandler(pool, cfg.Idempotency.TTL, logger),
 	)
 	if err != nil {
 		pool.Close()
@@ -110,7 +109,7 @@ func New(
 		return nil, err
 	}
 
-	idem := idempotency.NewKeys(idemRepo, cfg.Idempotency.TTL)
+	idem := idempotency.NewKeys(cfg.Idempotency.TTL)
 	todoSvc := todo.NewService(pool, todo.NewRepository(), authz, idem)
 	todoListSvc := todolist.NewService(pool, todolist.NewRepository(), authz, idem)
 

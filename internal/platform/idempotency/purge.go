@@ -18,14 +18,14 @@ var PurgeKind = jobs.Kind{Name: "idempotency.purge_expired"}
 // treated as new, so this only keeps the table small.
 type PurgeJobHandler struct {
 	pool   db.DBTX
-	repo   *Repository
+	repo   idempotencyRepository
 	ttl    time.Duration
 	logger *slog.Logger
 }
 
 // NewPurgeJobHandler returns the purge handler.
-func NewPurgeJobHandler(pool db.DBTX, repo *Repository, ttl time.Duration, logger *slog.Logger) *PurgeJobHandler {
-	return &PurgeJobHandler{pool: pool, repo: repo, ttl: ttl, logger: logger}
+func NewPurgeJobHandler(pool db.DBTX, ttl time.Duration, logger *slog.Logger) *PurgeJobHandler {
+	return &PurgeJobHandler{pool: pool, ttl: ttl, logger: logger}
 }
 
 // Kind implements jobs.Handler.
@@ -36,7 +36,7 @@ func (h *PurgeJobHandler) Interval() time.Duration { return time.Hour }
 
 // Handle implements jobs.Handler.
 func (h *PurgeJobHandler) Handle(ctx context.Context, _ json.RawMessage) error {
-	n, err := h.repo.PurgeExpired(ctx, h.pool, h.ttl)
+	n, err := h.repo.purgeExpired(ctx, h.pool, h.ttl)
 	if err != nil {
 		return fmt.Errorf("purge idempotency keys: %w", err)
 	}
