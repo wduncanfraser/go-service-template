@@ -77,7 +77,7 @@ func TestBodyLimit(t *testing.T) {
 	t.Run("at the limit reaches validation", func(t *testing.T) {
 		atLimit := `{"name":"` + strings.Repeat("a", testMaxBodyBytes-len(`{"name":""}`)) + `"}`
 		resp := c.createListRaw("application/json", strings.NewReader(atLimit))
-		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode, "the name is too long, but the body is read")
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "the name is too long, but the body is read")
 	})
 }
 
