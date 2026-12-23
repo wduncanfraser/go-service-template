@@ -7,6 +7,7 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -33,10 +34,12 @@ type Server struct {
 	MaxBodyBytes int64 `env:"MAX_BODY_BYTES" envDefault:"1048576"`
 }
 
-// Cors configures allowed browser origins.
+// Cors configures allowed browser origins. Allowed origins may send credentials (the session cookie), so
+// each must be named: a wildcard is refused at startup.
 type Cors struct {
 	// AllowedHosts are host[:port] values; both http and https origins are allowed for each.
-	AllowedHosts []string `env:"ALLOWEDHOSTS" envDefault:"localhost:5173" envSeparator:","`
+	// Unset, no origin is allowed: a service that no browser calls needs none.
+	AllowedHosts []string `env:"ALLOWEDHOSTS" envSeparator:","`
 }
 
 // Authentication configures sessions and the OAuth provider.
@@ -56,11 +59,12 @@ func (a Authentication) SigningKey() ([]byte, error) {
 	return key, nil
 }
 
-// OAuth configures the Discord OAuth 2.0 client.
+// OAuth configures the Discord OAuth 2.0 client. The client id and secret have no default: the service
+// won't start without them, rather than fail at the first sign-in.
 type OAuth struct {
 	CallbackURL          string `env:"CALLBACKURL" envDefault:"http://localhost:8080/callback"`
-	ClientID             string `env:"CLIENTID"`
-	ClientSecret         string `env:"CLIENTSECRET"`
+	ClientID             string `env:"CLIENTID,notEmpty"`
+	ClientSecret         string `env:"CLIENTSECRET,notEmpty"`
 	PostLoginRedirectURL string `env:"POSTLOGINREDIRECTURL" envDefault:"http://localhost:5173"`
 }
 
@@ -102,6 +106,11 @@ func Load() (Config, error) {
 	}
 	if cfg.Server.MaxBodyBytes <= 0 {
 		return Config{}, fmt.Errorf("SERVER_MAX_BODY_BYTES must be positive, got %d", cfg.Server.MaxBodyBytes)
+	}
+	for _, host := range cfg.Cors.AllowedHosts {
+		if strings.Contains(host, "*") {
+			return Config{}, fmt.Errorf("CORS_ALLOWEDHOSTS must name each host, got %q", host)
+		}
 	}
 	return cfg, nil
 }

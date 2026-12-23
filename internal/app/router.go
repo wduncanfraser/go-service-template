@@ -192,15 +192,21 @@ func allowedMethods(specRouter routers.Router, r *http.Request) []string {
 }
 
 func corsMiddleware(cfg config.Cors) *cors.Cors {
-	origins := make([]string, 0, 2*len(cfg.AllowedHosts))
+	origins := make(map[string]bool, 2*len(cfg.AllowedHosts))
 	for _, host := range cfg.AllowedHosts {
-		host = strings.TrimSpace(host)
-		origins = append(origins, "http://"+host, "https://"+host)
+		if host = strings.TrimSpace(host); host != "" {
+			origins["http://"+host], origins["https://"+host] = true, true
+		}
 	}
+	// Credentials: the session is a cookie, so a cross-origin call can't authenticate without them. A request
+	// from any other origin is still served, without CORS headers: the browser enforces CORS, and a non-browser
+	// client that sends Origin isn't refused.
+	// A function, not AllowedOrigins: rs/cors reads an empty AllowedOrigins as every origin.
 	return cors.New(cors.Options{
-		AllowedOrigins: origins,
-		AllowedMethods: []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete},
-		AllowedHeaders: []string{"Content-Type", "Authorization"},
+		AllowOriginFunc:  func(origin string) bool { return origins[origin] },
+		AllowedMethods:   []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete},
+		AllowedHeaders:   []string{"Content-Type", "Authorization"},
+		AllowCredentials: true,
 	})
 }
 

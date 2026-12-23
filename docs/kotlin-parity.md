@@ -51,11 +51,13 @@ marks a deliberate difference.
 |---|---|---|---|
 | Empty `name` | 400 (spec validation at the edge) | 422 (service validation) | No: Go decodes missing fields to zero values, so it validates against the schema first; `minLength` is caught there. Missing fields are 400 in both. |
 | A body that is valid JSON but not an object (`[]`) | item `INVALID_FORMAT` at pointer `""` | item `REQUEST_DESERIALIZATION_ERROR` at pointer `""` | No: kotlinx.serialization's message doesn't tell a wrong root type from broken JSON, and Kotlin doesn't read the library's message beyond the failing path |
-| Request from a disallowed CORS origin | served without CORS headers | 403 | Planned: served without CORS headers |
-| OAuth client id or secret unset | starts | fails at startup | Planned: fails at startup |
 
 Behaviors that intentionally match:
 
+- CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials, refuses a wildcard
+  at startup, and serves any other origin without CORS headers;
+- the service won't start without the OAuth client id and secret, but starts while Postgres is down, and `/health`
+  reports unready until Postgres answers;
 - a path id that isn't a hyphenated UUID (any case) returns 404;
 - a body that isn't JSON is a 415 Problem, and one over `SERVER_MAX_BODY_BYTES` (1 MiB by default) a 413 Problem,
   with or without a Content-Length. The 413's `title` is the framework's status text: `Request Entity Too Large`
