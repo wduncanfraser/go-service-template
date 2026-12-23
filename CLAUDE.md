@@ -65,8 +65,9 @@ constructed in `internal/app/app.go`.
 - **`service.go`**: business logic.
   - Validate input, then `authz.Check`, *before* opening a transaction.
   - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, error) {...})`.
-  - Tuple writes and deletes (`authz.WriteTuples` / `DeleteTuples` / `DeleteAllTuplesFor`) go **inside** the
-    transaction, so a failure rolls back the DB change.
+  - Tuple writes (`authz.WriteTuples`) go **inside** the transaction, so a failure rolls back the DB change. Deletes
+    go the other way: enqueue an `authorization.DeleteTuplesKind` job (`jobs.Enqueue(ctx, tx, ...)`) in the
+    transaction, and it deletes the tuples after commit.
   - Updates do `Get(..., forUpdate=true)` after `repository.SetLocalLockTimeout`.
   - Paged listings (count + page) run in `database.InReadSnapshot`, not `InTx`: under READ COMMITTED each
     statement gets its own snapshot.
@@ -121,8 +122,19 @@ via `parent_list`.
   - `Tuple` (`UserRelation`, `ResourceRelation`).
 - `DeleteAllTuplesFor` deletes structural child links first and direct relations last. It deletes in chunks of 100
   and checks per-tuple statuses, because the SDK doesn't surface non-transactional chunk errors.
-- `deleteTodo` deletes only the todo's `parent_list` tuple. If per-todo relations are ever added to the model, switch
-  it to `DeleteAllTuplesFor`.
+- `DeleteTuplesJobHandler` (`authorization.delete_tuples`) runs `DeleteAllTuplesFor` for a deleted list or todo. Since
+  it deletes whatever tuples exist, per-todo relations need no change there.
+
+### Background jobs (`internal/platform/jobs`)
+
+A hand-rolled Postgres queue (the `job` table; queries in `db/queries/job.sql`). Enqueue with `jobs.Enqueue(ctx, tx,
+kind, payload)` inside the caller's `database.InTx`, so the job commits with the change. A `jobs.Handler` runs a
+`jobs.Kind`, which sets the kind's `MaxAttempts` and `Timeout` (per kind, in code; `JOBS_RETENTION`/`JOBS_POLL_INTERVAL`
+are the deployment settings); pass it to `jobs.NewWorker` in `internal/app/app.go`. Handlers must be idempotent
+(at-least-once: a lost lease reruns one). A non-zero `Interval` makes a kind recurring (one row, rescheduled after each
+run). `App.Run` runs the workers, which sample the queue into the `jobs.due`/`jobs.dead`/`jobs.lag` gauges;
+`JOBS_WORKERS=0` runs none (integration tests call `runDueJobs(t)` instead). Semantics are in the README's Background
+jobs section.
 
 ### Observability
 

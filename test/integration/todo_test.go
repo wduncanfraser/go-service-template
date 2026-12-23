@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 )
 
@@ -75,8 +76,12 @@ func TestTodoInList(t *testing.T) {
 	t.Run("delete removes the row and its parent_list tuple", func(t *testing.T) {
 		require.Equal(t, http.StatusNoContent, c.do(http.MethodDelete, base+"/"+todo.ID, nil, nil).StatusCode)
 		assert.Equal(t, http.StatusNotFound, c.do(http.MethodGet, base+"/"+todo.ID, nil, nil).StatusCode)
+		assert.Len(t, fgaTuples(t, "todo:"+todo.ID, "", ""), 1, "the parent_list link, until the job runs")
+		assert.Equal(t, 1, jobCount(t, authorization.DeleteTuplesKind))
+		runDueJobs(t)
 		assert.Empty(t, fgaTuples(t, "todo:"+todo.ID, "", ""))
 		assert.Equal(t, http.StatusNotFound, c.do(http.MethodDelete, base+"/"+todo.ID, nil, nil).StatusCode)
+		assert.Zero(t, jobCount(t, authorization.DeleteTuplesKind))
 	})
 }
 

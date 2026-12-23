@@ -20,6 +20,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
+	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 	"github.com/wduncanfraser/go-service-template/internal/platform/redisclient"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 	"github.com/wduncanfraser/go-service-template/internal/todo"
@@ -36,6 +37,7 @@ type App struct {
 	Handler   http.Handler
 	Pool      *pgxpool.Pool
 	Redis     *redis.Client
+	Jobs      *jobs.Worker
 	Telemetry *telemetry.Telemetry
 	logger    *slog.Logger
 	cfg       config.Config
@@ -94,6 +96,17 @@ func New(
 		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient, o.discord),
 		logger,
 	)
+	var worker *jobs.Worker
+	worker, err = jobs.NewWorker(pool, cfg.Jobs, tel, logger,
+		authorization.NewDeleteTuplesJobHandler(authz),
+		jobs.NewPurgeHandler(pool, cfg.Jobs.Retention, func() []string { return worker.Kinds() }, logger),
+	)
+	if err != nil {
+		pool.Close()
+		_ = rdb.Close()
+		return nil, err
+	}
+
 	todoSvc := todo.NewService(pool, todo.NewRepository(), authz)
 	todoListSvc := todolist.NewService(pool, todolist.NewRepository(), authz)
 
@@ -116,11 +129,12 @@ func New(
 		return nil, err
 	}
 
-	return &App{Handler: handler, Pool: pool, Redis: rdb, Telemetry: tel, logger: logger, cfg: cfg}, nil
+	return &App{Handler: handler, Pool: pool, Redis: rdb, Jobs: worker, Telemetry: tel, logger: logger, cfg: cfg}, nil
 }
 
-// Run serves HTTP until ctx is cancelled, then shuts down gracefully: in-flight requests get
-// Server.ShutdownTimeout to finish before connections are closed.
+// Run serves HTTP and runs the job workers until ctx is cancelled, then shuts down gracefully: in-flight
+// requests and running jobs get Server.ShutdownTimeout to finish. A job still running then is reclaimed by
+// another worker once its lease passes.
 func (a *App) Run(ctx context.Context) error {
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(a.cfg.Server.Port)),
@@ -136,6 +150,14 @@ func (a *App) Run(ctx context.Context) error {
 		errCh <- srv.ListenAndServe()
 	}()
 
+	workersCtx, stopWorkers := context.WithCancel(ctx)
+	defer stopWorkers()
+	workersDone := make(chan struct{})
+	go func() {
+		a.Jobs.Run(workersCtx)
+		close(workersDone)
+	}()
+
 	select {
 	case err := <-errCh:
 		return fmt.Errorf("http server: %w", err)
@@ -143,6 +165,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	a.logger.InfoContext(ctx, "shutting down")
+	stopWorkers()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.Server.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -150,6 +173,11 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("http server: %w", err)
+	}
+	select {
+	case <-workersDone:
+	case <-shutdownCtx.Done():
+		a.logger.WarnContext(ctx, "jobs still running at shutdown; they'll be reclaimed when their leases pass")
 	}
 	return nil
 }

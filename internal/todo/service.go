@@ -12,6 +12,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 )
 
 // NotFoundError means the todo doesn't exist in that list, or the user can't see it.
@@ -122,10 +123,8 @@ func (s *Service) Update(ctx context.Context, userID string, listID uuid.UUID, i
 	})
 }
 
-// Delete deletes a todo and its parent_list tuple in one transaction. Requires can_delete.
-//
-// This is an explicit single-tuple delete. If per-todo relations are ever added to the model, switch
-// it to DeleteAllTuplesFor.
+// Delete deletes a todo, and enqueues a job in the same transaction that deletes its tuples after commit.
+// Requires can_delete.
 func (s *Service) Delete(ctx context.Context, userID string, listID, id uuid.UUID) error {
 	notFound := &NotFoundError{ID: id}
 	err := s.authz.Check(ctx, userID, authorization.CanDelete, authorization.Todo{ID: id, ListID: listID})
@@ -136,7 +135,8 @@ func (s *Service) Delete(ctx context.Context, userID string, listID, id uuid.UUI
 		if err := s.repo.Delete(ctx, tx, listID, id); err != nil {
 			return struct{}{}, repository.ReplaceNotFound(err, notFound)
 		}
-		return struct{}{}, s.authz.DeleteTuples(ctx, parentLink(id, listID))
+		resource := authorization.Todo{ID: id, ListID: listID}
+		return struct{}{}, jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, authorization.DeleteTuplesPayload(resource))
 	})
 	return err
 }

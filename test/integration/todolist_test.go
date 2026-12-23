@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/wduncanfraser/go-service-template/internal/core/api"
+	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 )
 
@@ -182,10 +183,16 @@ func TestGetUpdateDeleteTodoList(t *testing.T) {
 		var count int
 		require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT count(*) FROM todo WHERE id = $1", todo.ID).Scan(&count))
 		assert.Zero(t, count)
+		// The tuples go when the job committed with the delete runs.
+		assert.Len(t, fgaTuples(t, "todo_list:"+list.ID, "", ""), 2, "owner and viewer, until the job runs")
+		assert.Equal(t, 1, jobCount(t, authorization.DeleteTuplesKind))
+		runDueJobs(t)
+		assert.Zero(t, jobCount(t, authorization.DeleteTuplesKind))
 		assert.Empty(t, fgaTuples(t, "todo_list:"+list.ID, "", ""))
 		assert.Empty(t, fgaTuples(t, "todo:", "todo_list:"+list.ID, "parent_list"))
 
 		assert.Equal(t, http.StatusNotFound, c.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+		assert.Zero(t, jobCount(t, authorization.DeleteTuplesKind), "a failed delete enqueues nothing")
 	})
 }
 
