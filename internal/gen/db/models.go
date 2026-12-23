@@ -10,6 +10,32 @@ import (
 	"github.com/google/uuid"
 )
 
+// Background jobs: enqueued in the caller's transaction, run by workers after commit.
+type Job struct {
+	// The unique id (Primary Key) for this table.
+	ID uuid.UUID `db:"id"`
+	// What the job does, e.g. authorization.delete_tuples; selects its handler.
+	Kind string `db:"kind"`
+	// The job's arguments, as JSON.
+	Payload []byte `db:"payload"`
+	// Set for a recurring job (to its kind), so each schedule has one row.
+	UniqueKey *string `db:"unique_key"`
+	// When the job is next due.
+	RunAt time.Time `db:"run_at"`
+	// The lease of the worker running the job; another may claim it once this passes.
+	LockedUntil *time.Time `db:"locked_until"`
+	// How many times the job has been claimed since it last succeeded.
+	Attempts int32 `db:"attempts"`
+	// Once attempts reaches this, the job is dead: kept for inspection, never claimed.
+	MaxAttempts int32 `db:"max_attempts"`
+	// Why the last attempt failed.
+	LastError *string `db:"last_error"`
+	// The date / time that this record was created.
+	CreatedAt time.Time `db:"created_at"`
+	// The date / time that this record was last updated.
+	UpdatedAt time.Time `db:"updated_at"`
+}
+
 // Temporary table to verify integration test functionality. Delete before deploying to a real environment.
 type Todo struct {
 	// The unique id (Primary Key) for this table.

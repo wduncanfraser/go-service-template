@@ -1,0 +1,359 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/wduncanfraser/go-service-template/internal/config"
+	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
+	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
+)
+
+var (
+	flakyKind     = jobs.Kind{Name: "test.flaky"}
+	recurringKind = jobs.Kind{Name: "test.recurring"}
+	slowKind      = jobs.Kind{Name: "test.slow", Timeout: 100 * time.Millisecond}
+)
+
+// flaky fails each job's first `failures` runs (from its payload), then succeeds; it records each payload.
+type flaky struct {
+	kind     jobs.Kind // flakyKind when unset
+	mu       sync.Mutex
+	runs     []json.RawMessage
+	attempts map[string]int
+}
+
+func (f *flaky) Kind() jobs.Kind {
+	if f.kind.Name == "" {
+		return flakyKind
+	}
+	return f.kind
+}
+
+func (*flaky) Interval() time.Duration { return 0 }
+
+func (f *flaky) Handle(_ context.Context, payload json.RawMessage) error {
+	var p struct{ Failures int }
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.runs = append(f.runs, payload)
+	if f.attempts == nil {
+		f.attempts = map[string]int{}
+	}
+	f.attempts[string(payload)]++
+	if f.attempts[string(payload)] <= p.Failures {
+		return errors.New("not yet")
+	}
+	return nil
+}
+
+func (f *flaky) runCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.runs)
+}
+
+type recurring struct{ runs int }
+
+// slow runs for longer than its kind's timeout.
+type slow struct{}
+
+func (slow) Kind() jobs.Kind         { return slowKind }
+func (slow) Interval() time.Duration { return 0 }
+
+func (slow) Handle(ctx context.Context, _ json.RawMessage) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(10 * time.Second):
+		return nil
+	}
+}
+
+func (*recurring) Kind() jobs.Kind         { return recurringKind }
+func (*recurring) Interval() time.Duration { return time.Hour }
+
+func (r *recurring) Handle(context.Context, json.RawMessage) error {
+	r.runs++
+	return nil
+}
+
+func newWorker(t *testing.T, workers int, handlers ...jobs.Handler) *jobs.Worker {
+	t.Helper()
+	tel, err := telemetry.NewForTest(nil)
+	require.NoError(t, err)
+	cfg := config.Jobs{Workers: workers, Retention: 14 * 24 * time.Hour, PollInterval: time.Second}
+	w, err := jobs.NewWorker(env.app.Pool, cfg, tel, slog.New(slog.NewTextHandler(io.Discard, nil)), handlers...)
+	require.NoError(t, err)
+	return w
+}
+
+func enqueueFlaky(t *testing.T, failures, n int) {
+	t.Helper()
+	enqueue(t, flakyKind, failures, n)
+}
+
+func enqueue(t *testing.T, kind jobs.Kind, failures, n int) {
+	t.Helper()
+	payload := map[string]int{"failures": failures, "n": n}
+	require.NoError(t, jobs.Enqueue(t.Context(), env.app.Pool, kind, payload))
+}
+
+func execSQL(t *testing.T, sql string) {
+	t.Helper()
+	_, err := env.app.Pool.Exec(t.Context(), sql)
+	require.NoError(t, err)
+}
+
+func makeDue(t *testing.T) { execSQL(t, "UPDATE job SET run_at = now()") }
+
+func TestStartedWorkersRunEnqueuedJobsUntilStopped(t *testing.T) {
+	resetDB(t)
+	handler := &flaky{}
+	worker := newWorker(t, 2, handler)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx)
+		close(done)
+	}()
+
+	for n := range 3 {
+		enqueueFlaky(t, 0, n)
+	}
+	assert.Eventually(t, func() bool { return jobCount(t, flakyKind) == 0 }, 5*time.Second, 50*time.Millisecond)
+
+	stop()
+	<-done
+	assert.Equal(t, 3, handler.runCount())
+}
+
+func TestFailedJobIsRetriedLaterAndDeletedOnceItSucceeds(t *testing.T) {
+	resetDB(t)
+	worker := newWorker(t, 0, &flaky{})
+	enqueueFlaky(t, 1, 0)
+
+	assert.Equal(t, 1, worker.RunDue(t.Context(), 10))
+	var attempts int
+	var lastError *string
+	var leased bool
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(),
+		"SELECT attempts, last_error, locked_until IS NOT NULL FROM job").Scan(&attempts, &lastError, &leased))
+	assert.Equal(t, 1, attempts)
+	require.NotNil(t, lastError)
+	assert.Equal(t, "not yet", *lastError)
+	assert.False(t, leased)
+	assert.Equal(t, 0, worker.RunDue(t.Context(), 10), "not due until its backoff passes")
+
+	makeDue(t)
+	assert.Equal(t, 1, worker.RunDue(t.Context(), 10))
+	assert.Zero(t, jobCount(t, flakyKind))
+}
+
+func TestJobThatFailsItsKindsMaxAttemptsTimesIsDead(t *testing.T) {
+	resetDB(t)
+	kind := jobs.Kind{Name: flakyKind.Name, MaxAttempts: 2}
+	worker := newWorker(t, 0, &flaky{kind: kind})
+	enqueue(t, kind, 1_000_000, 0)
+	var maxAttempts int
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT max_attempts FROM job").Scan(&maxAttempts))
+	assert.Equal(t, 2, maxAttempts, "set from the kind at enqueue")
+
+	assert.Equal(t, 1, worker.RunDue(t.Context(), 10))
+	makeDue(t)
+	assert.Equal(t, 1, worker.RunDue(t.Context(), 10))
+	makeDue(t)
+	assert.Equal(t, 0, worker.RunDue(t.Context(), 10), "dead: never claimed again")
+
+	var attempts int
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT attempts FROM job").Scan(&attempts))
+	assert.Equal(t, 2, attempts, "kept for inspection")
+}
+
+func TestRunThatOutlastsItsKindsTimeoutFailsAndIsRetried(t *testing.T) {
+	resetDB(t)
+	worker := newWorker(t, 0, slow{})
+	require.NoError(t, jobs.Enqueue(t.Context(), env.app.Pool, slowKind, struct{}{}))
+
+	assert.Equal(t, 1, worker.RunDue(t.Context(), 10))
+	var attempts int
+	var lastError string
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT attempts, last_error FROM job").
+		Scan(&attempts, &lastError))
+	assert.Equal(t, 1, attempts)
+	assert.Contains(t, lastError, "timed out after 100ms")
+}
+
+func TestJobIsReclaimedOnceItsLeasePasses(t *testing.T) {
+	resetDB(t)
+	handler := &flaky{}
+	worker := newWorker(t, 0, handler)
+	enqueueFlaky(t, 0, 0)
+	execSQL(t, "UPDATE job SET locked_until = now() + interval '1 minute'")
+
+	assert.Equal(t, 0, worker.RunDue(t.Context(), 10))
+
+	execSQL(t, "UPDATE job SET locked_until = now() - interval '1 second'")
+	assert.Equal(t, 1, worker.RunDue(t.Context(), 10))
+	assert.Equal(t, 1, handler.runCount())
+	assert.Zero(t, jobCount(t, flakyKind))
+}
+
+func TestConcurrentWorkersNeverClaimTheSameJob(t *testing.T) {
+	resetDB(t)
+	handler := &flaky{}
+	first, second := newWorker(t, 0, handler), newWorker(t, 0, handler)
+	for n := range 20 {
+		enqueueFlaky(t, 0, n)
+	}
+
+	var wg sync.WaitGroup
+	var ran [2]int
+	for i, w := range []*jobs.Worker{first, second} {
+		wg.Go(func() { ran[i] = w.RunDue(t.Context(), 20) })
+	}
+	wg.Wait()
+
+	assert.Equal(t, 20, ran[0]+ran[1])
+	seen := map[string]bool{}
+	for _, payload := range handler.runs {
+		assert.False(t, seen[string(payload)], "ran twice: %s", payload)
+		seen[string(payload)] = true
+	}
+	assert.Len(t, seen, 20)
+	assert.Zero(t, jobCount(t, flakyKind))
+}
+
+func TestRecurringJobHasOneRowRescheduledAfterEachRun(t *testing.T) {
+	resetDB(t)
+	handler := &recurring{}
+
+	assert.Equal(t, 1, newWorker(t, 0, handler).RunDue(t.Context(), 10))
+	assert.Equal(t, 0, newWorker(t, 0, handler).RunDue(t.Context(), 10),
+		"registering again changes nothing, and it isn't due")
+
+	assert.Equal(t, 1, handler.runs)
+	var uniqueKey string
+	var attempts int
+	var leased, later bool
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(),
+		"SELECT unique_key, attempts, locked_until IS NOT NULL, run_at > now() FROM job").
+		Scan(&uniqueKey, &attempts, &leased, &later))
+	assert.Equal(t, recurringKind.Name, uniqueKey)
+	assert.Zero(t, attempts)
+	assert.False(t, leased)
+	assert.True(t, later)
+}
+
+func TestSampleQueueReportsDueDeadAndLagPerKind(t *testing.T) {
+	resetDB(t)
+	insert := func(kind, runAt string, attempts int, lockedUntil string) {
+		_, err := env.app.Pool.Exec(t.Context(),
+			"INSERT INTO job (kind, run_at, attempts, locked_until) VALUES ($1, "+runAt+", $2, "+lockedUntil+")",
+			kind, attempts)
+		require.NoError(t, err)
+	}
+	insert(flakyKind.Name, "now() - interval '10 minutes'", 0, "NULL")                    // due, and the oldest
+	insert(flakyKind.Name, "now() - interval '1 minute'", 0, "NULL")                      // due
+	insert(flakyKind.Name, "now() + interval '1 hour'", 0, "NULL")                        // not due yet
+	insert(flakyKind.Name, "now() - interval '1 hour'", 0, "now() + interval '1 minute'") // running
+	insert(flakyKind.Name, "now() - interval '1 day'", 20, "NULL")                        // dead
+	insert("test.removed", "now()", 20, "NULL")                                           // dead, of a kind no handler runs
+
+	tel, err := telemetry.NewForTest(nil)
+	require.NoError(t, err)
+	cfg := config.Jobs{Workers: 0, Retention: 14 * 24 * time.Hour, PollInterval: time.Second}
+	worker, err := jobs.NewWorker(env.app.Pool, cfg, tel, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		&flaky{}, &recurring{})
+	require.NoError(t, err)
+	worker.SampleQueue(t.Context())
+
+	recorder := httptest.NewRecorder()
+	tel.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	value := func(name, kind string) float64 {
+		t.Helper()
+		for line := range strings.Lines(recorder.Body.String()) {
+			if strings.HasPrefix(line, name+"{") && strings.Contains(line, `kind="`+kind+`"`) {
+				fields := strings.Fields(line)
+				v, err := strconv.ParseFloat(fields[len(fields)-1], 64)
+				require.NoError(t, err)
+				return v
+			}
+		}
+		t.Fatalf("no %s for %s in:\n%s", name, kind, recorder.Body.String())
+		return 0
+	}
+	assert.InDelta(t, 2, value("jobs_due", flakyKind.Name), 0)
+	assert.InDelta(t, 1, value("jobs_dead", flakyKind.Name), 0)
+	assert.InDelta(t, 630, value("jobs_lag_seconds", flakyKind.Name), 30)
+	assert.InDelta(t, 1, value("jobs_dead", "test.removed"), 0)
+	assert.InDelta(t, 0, value("jobs_due", recurringKind.Name), 0)
+	assert.InDelta(t, 0, value("jobs_lag_seconds", recurringKind.Name), 0)
+}
+
+func TestPurgeDeletesOnlyDeadAndOrphanedJobsPastRetention(t *testing.T) {
+	resetDB(t)
+	insert := func(kind string, dead, stale bool) {
+		attempts := 0
+		if dead {
+			attempts = 20
+		}
+		updatedAt := "now()"
+		if stale {
+			updatedAt = "now() - interval '2 days'"
+		}
+		label, err := json.Marshal(map[string]any{"label": kind, "dead": dead, "stale": stale})
+		require.NoError(t, err)
+		_, err = env.app.Pool.Exec(t.Context(),
+			"INSERT INTO job (kind, payload, attempts, updated_at) VALUES ($1, $2, $3, "+updatedAt+")",
+			kind, label, attempts)
+		require.NoError(t, err)
+	}
+	insert(flakyKind.Name, true, true) // purged
+	insert(flakyKind.Name, true, false)
+	insert("test.removed", false, true) // purged: no handler runs it
+	insert("test.removed", false, false)
+	insert(flakyKind.Name, false, true) // live, and its kind is registered
+
+	worker := newWorker(t, 0, &flaky{})
+	purge := jobs.NewPurgeHandler(env.app.Pool, 24*time.Hour, worker.Kinds, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, purge.Handle(t.Context(), nil))
+
+	rows, err := env.app.Pool.Query(t.Context(),
+		"SELECT kind, attempts >= max_attempts, updated_at < now() - interval '1 day' FROM job ORDER BY kind")
+	require.NoError(t, err)
+	type row struct {
+		kind        string
+		dead, stale bool
+	}
+	var left []row
+	for rows.Next() {
+		var r row
+		require.NoError(t, rows.Scan(&r.kind, &r.dead, &r.stale))
+		left = append(left, r)
+	}
+	require.NoError(t, rows.Err())
+	assert.ElementsMatch(t, []row{
+		{flakyKind.Name, true, false},
+		{"test.removed", false, false},
+		{flakyKind.Name, false, true},
+	}, left)
+}
