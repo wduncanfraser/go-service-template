@@ -17,9 +17,9 @@ func TestItemName(t *testing.T) {
 		wantErr string
 	}{
 		{"valid", "Cook dinner", ""},
-		{"empty", "", "must have at least 1 characters"},
+		{"empty", "", "Must have at least 1 character."},
 		{"at limit", strings.Repeat("x", validation.ItemNameMaxLength), ""},
-		{"over limit", strings.Repeat("x", validation.ItemNameMaxLength+1), "must have at most 255 characters"},
+		{"over limit", strings.Repeat("x", validation.ItemNameMaxLength+1), "Must have at most 255 characters."},
 		{"counts runes, not bytes", strings.Repeat("é", validation.ItemNameMaxLength), ""},
 	}
 	for _, tt := range tests {
@@ -33,7 +33,10 @@ func TestItemName(t *testing.T) {
 			}
 			var errs validation.Errors
 			require.ErrorAs(t, err, &errs)
-			assert.Equal(t, map[string][]string{"name": {tt.wantErr}}, errs.ByField())
+			want := validation.FieldError{
+				Path: "name", Failure: validation.Failure{Code: validation.CodeInvalidSize, Message: tt.wantErr},
+			}
+			assert.Equal(t, validation.Errors{want}, errs)
 		})
 	}
 }

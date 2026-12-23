@@ -50,7 +50,7 @@ marks a deliberate difference.
 | Behavior | Go | Kotlin | Resolution |
 |---|---|---|---|
 | Empty `name` | 400 (spec validation at the edge) | 422 (service validation) | No: Go decodes missing fields to zero values, so it validates against the schema first; `minLength` is caught there. Missing fields are 400 in both. |
-| `detail` of a 400 for a malformed body or query | The validator's message, including the schema | The parser's message (a missing field names the generated class); paging has its own messages | Planned: the service's own messages and field names |
+| A body that is valid JSON but not an object (`[]`) | item `INVALID_FORMAT` at pointer `""` | item `REQUEST_DESERIALIZATION_ERROR` at pointer `""` | No: kotlinx.serialization's message doesn't tell a wrong root type from broken JSON, and Kotlin doesn't read the library's message beyond the failing path |
 | Request from a disallowed CORS origin | served without CORS headers | 403 | Planned: served without CORS headers |
 | OAuth client id or secret unset | starts | fails at startup | Planned: fails at startup |
 
@@ -66,6 +66,9 @@ Behaviors that intentionally match:
 - a wrong method gets a 405 Problem with an `Allow` header, and an unknown path a 404 Problem;
 - Problem Details have the same `type` URIs, and the same messages for 401, 403, 404, 422, 500 and 502;
 - `pageSize` outside 1–100 or `page` < 1 returns 400;
+- `errors` holds the contract's error items with the same codes, pointers and details: a 400's `detail` is `The request
+  doesn't match the API specification` and its items' details are fixed per code; a 422's items carry the rule's
+  message;
 - authorization checks run before the transaction opens, and tuple writes happen inside it;
 - the OAuth `state` is bound to the browser by an `oauth_state` cookie and verified before the token exchange;
 - `/callback` clears the `oauth_state` cookie whatever the outcome;

@@ -26,7 +26,7 @@ const (
 )
 
 // Fixed messages, for categories where every call site uses the same text. Categories whose detail
-// varies per call site (not found embeds the id, bad request echoes the parse failure) have none.
+// varies per call site (not found embeds the id) have none.
 const (
 	MessageUnauthorized           = "Authentication failed, please try again"
 	MessageAuthenticationRequired = "Authentication required"
@@ -46,8 +46,8 @@ type Error struct {
 	Type   string
 	Status int
 	Detail string
-	// Errors holds field-level validation messages, keyed by field path.
-	Errors map[string][]string
+	// Errors says what's wrong with specific parts of the request.
+	Errors []genapi.ErrorItem
 	// Cause is the underlying error, logged but never sent to the client.
 	Cause error
 }
@@ -106,18 +106,13 @@ func ProviderUnavailable(cause error) *Error {
 	return &Error{Type: TypeBadGateway, Status: http.StatusBadGateway, Detail: MessageProviderUnavailable, Cause: cause}
 }
 
-// BadRequest is a 400 problem.
-func BadRequest(detail string, cause error) *Error {
-	return &Error{Type: TypeBadRequest, Status: http.StatusBadRequest, Detail: detail, Cause: cause}
-}
-
 // ValidationFailed is a 422 problem listing every field error.
 func ValidationFailed(errs validation.Errors) *Error {
 	return &Error{
 		Type:   TypeValidationFailed,
 		Status: http.StatusUnprocessableEntity,
 		Detail: MessageValidationFailed,
-		Errors: errs.ByField(),
+		Errors: validationItems(errs),
 	}
 }
 
@@ -139,10 +134,11 @@ func (ew ErrorWriter) WriteError(w http.ResponseWriter, r *http.Request, err err
 	writeProblem(w, r, problem)
 }
 
-// WriteBadRequest renders a request that couldn't be parsed (bad JSON body, malformed parameter).
+// WriteBadRequest renders an error from the generated parameter binding or body decoding as a contract
+// violation naming the field. The library's message is logged, never returned.
 func (ew ErrorWriter) WriteBadRequest(w http.ResponseWriter, r *http.Request, err error) {
 	ew.Logger.DebugContext(r.Context(), "bad request", slog.String("path", r.URL.Path), slog.Any("error", err))
-	writeProblem(w, r, BadRequest(err.Error(), err))
+	writeProblem(w, r, bindingViolation(err))
 }
 
 // WriteServerError renders a generic 500, e.g. after a recovered panic.

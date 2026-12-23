@@ -73,7 +73,9 @@ func TestCreateTodoList(t *testing.T) {
 		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
 		assert.Equal(t, api.TypeValidationFailed, problem.Type)
 		require.NotNil(t, problem.Errors)
-		assert.Contains(t, *problem.Errors, "name")
+		pointer := "/name"
+		want := genapi.ErrorItem{Pointer: &pointer, Code: "INVALID_SIZE", Detail: "Must have at most 255 characters."}
+		assert.Equal(t, []genapi.ErrorItem{want}, *problem.Errors)
 		assert.True(t, strings.HasPrefix(problem.Instance, "urn:request:"))
 	})
 

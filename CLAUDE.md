@@ -89,7 +89,8 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
   - `authorization.ErrNotFound`, meaning no access at all (→ 404);
   - `*authorization.ForbiddenError`, meaning the user can read but lacks the permission (→ 403);
   - `ErrCheckFailed` / `ErrWriteFailed`, which are infrastructure failures and become 500s.
-- **Features** define `*NotFoundError` types. Validation failures are `validation.Errors` (→ 422).
+- **Features** define `*NotFoundError` types. Validation failures are `validation.Errors` (→ 422); each rule's
+  `Failure` carries a `validation.Code`, the error item's `code`.
 - **`api.ErrorWriter`** renders RFC 9457 Problem Details for handler errors, spec-validation failures (400) and
   panics. Anything that isn't an `*api.Error` becomes a generic 500, and its cause is logged, never returned.
 - Use `errors.Is` / `errors.As`. golangci-lint's `errorlint` enforces this.
