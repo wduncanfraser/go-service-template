@@ -51,11 +51,41 @@ func TestWriteErrorHidesUnexpectedErrors(t *testing.T) {
 }
 
 func TestWriteErrorFindsWrappedProblems(t *testing.T) {
-	invalid := validation.Errors{{Path: "name", Message: "must have at least 1 characters"}}
+	invalid := validation.Errors{{
+		Path: "name", Failure: validation.Failure{Code: validation.CodeInvalidSize, Message: "Must have at least 1 character."},
+	}}
 	rec, body := writeError(t, errors.Join(errors.New("context"), api.ValidationFailed(invalid)))
 	assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 	require.NotNil(t, body.Errors)
-	assert.Equal(t, map[string][]string{"name": {"must have at least 1 characters"}}, *body.Errors)
+	pointer := "/name"
+	want := genapi.ErrorItem{Pointer: &pointer, Code: "INVALID_SIZE", Detail: "Must have at least 1 character."}
+	assert.Equal(t, []genapi.ErrorItem{want}, *body.Errors)
+}
+
+func TestWriteBadRequestNamesTheParameter(t *testing.T) {
+	ew := api.ErrorWriter{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for err, want := range map[error]genapi.ErrorItem{
+		&genapi.InvalidParamFormatError{ParamName: "pageSize", Err: errors.New("strconv: abc")}: api.ParameterError(
+			"pageSize", validation.CodeInvalidFormat,
+		),
+		&genapi.RequiredParamError{ParamName: "list-id"}: api.ParameterError("list-id", validation.CodeFieldRequired),
+		errors.New("json: unexpected end of JSON input"): api.BodyError("", validation.CodeRequestDeserializationError),
+	} {
+		rec := httptest.NewRecorder()
+		ew.WriteBadRequest(rec, httptest.NewRequest(http.MethodGet, "/", nil), err)
+		var body genapi.ProblemDetails
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Equal(t, api.MessageContractViolation, body.Detail, "the library's message stays out of the response")
+		require.NotNil(t, body.Errors)
+		assert.Equal(t, []genapi.ErrorItem{want}, *body.Errors)
+	}
+}
+
+func TestJSONPointer(t *testing.T) {
+	assert.Empty(t, api.JSONPointer())
+	assert.Equal(t, "/name", api.JSONPointer("name"))
+	assert.Equal(t, "/items/0/a~1b~0c", api.JSONPointer("items", "0", "a/b~c"))
 }
 
 func TestForbiddenMessage(t *testing.T) {

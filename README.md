@@ -154,7 +154,8 @@ source of truth.
 - **Health.** `/health` pings Postgres and Valkey. Results are cached for 1s.
 - **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
   carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed (1–128 of
-  `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is `urn:request:<id>`.
+  `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is
+  `urn:request:<id>`.
 
 **Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever
 deploys the service. Opt in with the standard env vars:
@@ -309,7 +310,13 @@ A few behaviors are deliberate and worth knowing before you build on the templat
   spec before any handler runs, so a missing required field, a wrong type or a `minLength` violation (such as an
   empty `name`) is a 400. Without this, a missing field such as `completed` would silently decode to its zero value.
   Rules the schema can't express, such as names over 255 characters or an empty description, are checked in the
-  service and return 422 with per-field `errors`.
+  service and return 422 with `errors`.
+- **`errors` lists what's wrong, one item per error.** Each item has a machine-readable `code` and a human-readable
+  `detail`, and names its source: `pointer` (an RFC 6901 JSON Pointer into the request body; `""` is the whole body),
+  `parameter` or `header`. The `ErrorItem` schema in the contract lists the codes. A 400's `detail` is `The request
+  doesn't match the API specification` and its items have a fixed `detail` per code, in the service's own words: the
+  validator's message, which quotes the schema, is logged, never returned. A 422's items carry the rule's own message,
+  such as `Must have at most 255 characters.`
 - **Paging is bounded.** `pageSize` must be 1–100 (default 20) and `page` at least 1; anything else is a 400.
 - **Malformed ids are 404s.** A path id that isn't a hyphenated UUID (any case) can't name an existing resource, so it
   gets the same 404 as an unknown id. The braced, URN and unhyphenated forms are refused, so each resource has one

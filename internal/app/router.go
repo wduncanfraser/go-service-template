@@ -153,7 +153,7 @@ func requestValidator(errs api.ErrorWriter) (func(http.Handler) http.Handler, er
 				errs.WriteError(w, r, problem)
 				return
 			}
-			errs.WriteBadRequest(w, r, err)
+			errs.WriteError(w, r, contractViolation(err))
 		},
 	}), nil
 }
