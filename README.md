@@ -319,16 +319,17 @@ the default `GITHUB_TOKEN` doesn't re-run CI. Without the secret the workflow sk
 A few behaviors are deliberate and worth knowing before you build on the template:
 
 - **Schema violations return 400; business-rule violations return 422.** Requests are validated against the OpenAPI
-  spec before any handler runs, so a missing required field, a wrong type or a `minLength` violation (such as an
-  empty `name`) is a 400. Without this, a missing field such as `completed` would silently decode to its zero value.
-  Rules the schema can't express, such as names over 255 characters or an empty description, are checked in the
-  service and return 422 with `errors`.
+  spec before any handler runs, so anything the schema states is a 400: a missing required field, a wrong type, a
+  name that's empty or over 255 characters, an empty description. Without this, a missing field such as `completed`
+  would silently decode to its zero value. A rule the schema can't express, such as uniqueness or a date relative to
+  now, belongs in the service and returns 422 with `errors`. The template has none yet: the services check its field
+  rules again, for callers that bypass HTTP.
 - **`errors` lists what's wrong, one item per error.** Each item has a machine-readable `code` and a human-readable
   `detail`, and names its source: `pointer` (an RFC 6901 JSON Pointer into the request body; `""` is the whole body),
   `parameter` or `header`. The `ErrorItem` schema in the contract lists the codes. A 400's `detail` is `The request
   doesn't match the API specification` and its items have a fixed `detail` per code, in the service's own words: the
   validator's message, which quotes the schema, is logged, never returned. A 422's items carry the rule's own message,
-  such as `Must have at most 255 characters.`
+  such as `Must have at most 255 characters.` from the service.
 - **Paging is bounded.** `pageSize` must be 1–100 (default 20) and `page` at least 1; anything else is a 400.
 - **Malformed ids are 404s.** A path id that isn't a hyphenated UUID (any case) can't name an existing resource, so it
   gets the same 404 as an unknown id. The braced, URN and unhyphenated forms are refused, so each resource has one
