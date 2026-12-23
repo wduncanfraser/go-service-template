@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,9 +20,11 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/wduncanfraser/go-service-template/internal/app"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
 )
 
@@ -174,4 +177,58 @@ func TestHealthAndMetrics(t *testing.T) {
 	for _, metric := range []string{"http_server_request_duration_seconds", "pgxpool_total_connections", "db_client_operation_duration_seconds", "go_goroutines"} {
 		assert.Contains(t, string(body), metric)
 	}
+}
+
+func TestStartsWhilePostgresIsDown(t *testing.T) {
+	cfg := env.cfg
+	// Nothing listens on port 1.
+	cfg.Database.URL = "postgres://127.0.0.1:1/todo?sslmode=disable&connect_timeout=1"
+	tel, err := telemetry.NewForTest(nil)
+	require.NoError(t, err)
+	a, err := app.New(t.Context(), cfg, tel, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, err, "startup doesn't wait for Postgres")
+	t.Cleanup(func() { _ = a.Close(context.Background()) })
+
+	server := httptest.NewServer(a.Handler)
+	t.Cleanup(server.Close)
+	resp, err := http.Get(server.URL + "/health")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "not ready until Postgres answers")
+}
+
+func TestCORS(t *testing.T) {
+	preflight := func(origin string) *http.Response {
+		req, err := http.NewRequest(http.MethodOptions, env.server.URL+app.APIBasePath+"/todo-lists", nil)
+		require.NoError(t, err)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		req.Header.Set("Access-Control-Request-Headers", "content-type")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	for _, origin := range []string{"http://localhost:5173", "https://localhost:5173"} {
+		resp := preflight(origin)
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+		assert.Equal(t, origin, resp.Header.Get("Access-Control-Allow-Origin"))
+		assert.Equal(t, "true", resp.Header.Get("Access-Control-Allow-Credentials"))
+	}
+
+	t.Run("a disallowed origin is served without CORS headers", func(t *testing.T) {
+		resp := preflight("https://evil.example")
+		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
+
+		req, err := http.NewRequest(http.MethodGet, env.server.URL+"/health", nil)
+		require.NoError(t, err)
+		req.Header.Set("Origin", "https://evil.example")
+		resp, err = http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
+	})
 }

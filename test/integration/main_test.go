@@ -154,6 +154,7 @@ func startInfrastructure(ctx context.Context) error {
 	}
 	env.cfg = config.Config{
 		Server: config.Server{ShutdownTimeout: time.Second, MaxBodyBytes: testMaxBodyBytes},
+		Cors:   config.Cors{AllowedHosts: []string{"localhost:5173"}},
 		Authentication: config.Authentication{
 			SessionCookieName: testCookieName,
 			SessionSigningKey: testSigningKey,
