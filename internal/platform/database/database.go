@@ -22,7 +22,8 @@ type DB interface {
 	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
 }
 
-// NewPool opens a traced pool and pings it, failing fast if the database is unreachable.
+// NewPool opens a traced pool. It doesn't wait for the database: connections open in the background and on
+// first use, so the service starts while Postgres is down and /health reports it unready until it answers.
 //
 // The pool is fixed-size (min = max = PoolSize).
 func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry) (*pgxpool.Pool, error) {
@@ -43,10 +44,6 @@ func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry)
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create pool: %w", err)
-	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
 	}
 	// Pool gauges (acquired/idle/total/max connections, acquire wait) on /metrics.
 	if err := otelpgx.RecordStats(pool, otelpgx.WithStatsMeterProvider(tel.MeterProvider)); err != nil {

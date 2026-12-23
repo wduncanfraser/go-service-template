@@ -151,7 +151,8 @@ source of truth.
   logical `openfga.*` spans. Providers are passed explicitly, not set as OTel globals, which keeps tests isolated.
 - **Metrics.** OTel metrics plus the Go runtime and process collectors, served in Prometheus format at `/metrics`.
   This includes `http_server_request_duration_seconds`, `pgxpool_*` and Valkey pool metrics.
-- **Health.** `/health` pings Postgres and Valkey. Results are cached for 1s.
+- **Health.** `/health` pings Postgres and Valkey. Results are cached for 1s. The service starts while Postgres is
+  down: the pool connects in the background, and `/health` reports unready until Postgres answers.
 - **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
   carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed (1–128 of
   `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is
@@ -176,15 +177,23 @@ All settings come from environment variables:
 | `SERVER_PORT` / `SERVER_SHUTDOWN_TIMEOUT` | `8080` / `15s` |
 | `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB): the largest API request body; a larger one is a 413 |
 | `LOG_LEVEL` | `INFO` |
-| `CORS_ALLOWEDHOSTS` | `localhost:5173` (comma-separated) |
+| `CORS_ALLOWEDHOSTS` | unset: comma-separated hosts whose `http` and `https` origins may call the API, with credentials. A wildcard is refused at startup |
 | `AUTHENTICATION_SESSIONCOOKIENAME` / `AUTHENTICATION_SESSIONSIGNINGKEY` | `example-cookie-id` / dev key (hex) |
-| `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` / `_CALLBACKURL` / `_POSTLOGINREDIRECTURL` | Discord app settings |
+| `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | Discord app credentials; required, the service won't start without them |
+| `AUTHENTICATION_OAUTH_CALLBACKURL` / `_POSTLOGINREDIRECTURL` | Discord app settings |
 | `DATABASE_URL` / `_USER` / `_PASSWORD` / `_POOLSIZE` | `postgres://localhost:5432/todo?sslmode=disable` / `todo` / `todo` / `10` |
 | `REDIS_HOST` / `_PORT` / `_PASSWORD` | `localhost` / `6379` / `valkey` |
 | `OPENFGA_APIURL` / `_STORENAME` / `_STOREID` | `http://localhost:8081` / `todo` / (unset) |
 | `OTEL_TRACES_EXPORTER` | `none`; `otlp` to export spans (see [Observability](#observability)) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `_PROTOCOL` | `http://localhost:4318` / `http/protobuf` |
 | `OTEL_SERVICE_NAME` | `go-service-template` |
+
+**Browser and service callers.** `CORS_ALLOWEDHOSTS` only decides which browser origins may read the API's responses; it
+isn't access control, authentication is. Requests from other origins are still served, without CORS headers, and tools
+and other services don't send `Origin` at all. Leave it unset for a service no browser calls; `.env.example` and
+`compose.yaml` set the Vite dev server's origin. The session is a cookie from the Discord sign-in, which suits a web
+client: a service called by other services would authenticate them another way, such as bearer tokens or mTLS, which the
+template doesn't include.
 
 Signing in needs a Discord application (Discord Developer Portal → Applications) with
 `http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored) and fill in the
