@@ -19,7 +19,7 @@ import (
 
 func newAuthz(t *testing.T) *authorization.OpenFGAService {
 	t.Helper()
-	svc, err := authorization.NewOpenFGAService(context.Background(), env.cfg.OpenFGA, http.DefaultClient,
+	svc, err := authorization.NewOpenFGAService(env.cfg.OpenFGA, http.DefaultClient,
 		noop.NewTracerProvider().Tracer(""), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.NoError(t, err)
 	return svc

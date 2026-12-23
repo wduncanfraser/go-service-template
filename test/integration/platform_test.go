@@ -4,6 +4,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wduncanfraser/go-service-template/internal/app"
+	"github.com/wduncanfraser/go-service-template/internal/config"
 	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
@@ -239,22 +241,33 @@ func TestHealthAndMetrics(t *testing.T) {
 	}
 }
 
-func TestStartsWhilePostgresIsDown(t *testing.T) {
+func TestStartsWhileDependenciesAreDown(t *testing.T) {
 	cfg := env.cfg
 	// Nothing listens on port 1.
 	cfg.Database.URL = "postgres://127.0.0.1:1/todo?sslmode=disable&connect_timeout=1"
+	cfg.Redis = config.Redis{Host: "127.0.0.1", Port: 1}
+	cfg.OpenFGA = config.OpenFGA{APIURL: "http://127.0.0.1:1", StoreName: "todo"}
 	tel, err := telemetry.NewForTest(nil)
 	require.NoError(t, err)
 	a, err := app.New(t.Context(), cfg, tel, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	require.NoError(t, err, "startup doesn't wait for Postgres")
+	require.NoError(t, err, "startup doesn't wait for Postgres, Valkey or OpenFGA")
 	t.Cleanup(func() { _ = a.Close(context.Background()) })
 
 	server := httptest.NewServer(a.Handler)
 	t.Cleanup(server.Close)
 	resp, err := http.Get(server.URL + "/health")
 	require.NoError(t, err)
+	var report struct {
+		Details map[string]struct {
+			Status string `json:"status"`
+		} `json:"details"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&report))
 	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "not ready until Postgres answers")
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "not ready until they answer")
+	for _, name := range []string{"postgres", "valkey", "openfga"} {
+		assert.Equal(t, "down", report.Details[name].Status, name)
+	}
 }
 
 func TestCORS(t *testing.T) {

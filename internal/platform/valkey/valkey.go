@@ -2,7 +2,6 @@
 package valkey
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/redis/go-redis/extra/redisotel/v9"
@@ -12,8 +11,9 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 )
 
-// NewClient connects, instruments and pings the client, failing fast if Valkey is unreachable.
-func NewClient(ctx context.Context, cfg config.Redis, tel *telemetry.Telemetry) (*redis.Client, error) {
+// NewClient builds and instruments the client. It connects on first use, not here, so the service
+// starts while Valkey is down; /health reports it unready until Valkey answers.
+func NewClient(cfg config.Redis, tel *telemetry.Telemetry) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
 		Addr:     cfg.Addr(),
 		Password: cfg.Password,
@@ -24,10 +24,6 @@ func NewClient(ctx context.Context, cfg config.Redis, tel *telemetry.Telemetry) 
 	}
 	if err := redisotel.InstrumentMetrics(client, redisotel.WithMeterProvider(tel.MeterProvider)); err != nil {
 		return nil, fmt.Errorf("instrument valkey metrics: %w", err)
-	}
-	if err := client.Ping(ctx).Err(); err != nil {
-		_ = client.Close()
-		return nil, fmt.Errorf("ping valkey: %w", err)
 	}
 	return client, nil
 }

@@ -50,8 +50,9 @@ Behaviors that intentionally match:
 
 - CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials, refuses a wildcard
   at startup, and serves any other origin without CORS headers;
-- the service won't start without the OAuth client id and secret, but starts while Postgres is down, and `/health`
-  reports unready until Postgres answers;
+- the service won't start without the OAuth client id and secret, but starts while Postgres, Valkey or OpenFGA is
+  down (the OpenFGA store and model are resolved on first use, and kept), and `/health` reports unready until all
+  three answer;
 - a path id that isn't a hyphenated UUID (any case) returns 404;
 - a body that isn't JSON is a 415 Problem, and one over `SERVER_MAX_BODY_BYTES` (1 MiB by default) a 413 Problem,
   with or without a Content-Length. The 413's `title` is the framework's status text: `Request Entity Too Large`
