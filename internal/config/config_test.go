@@ -73,3 +73,20 @@ func TestLoadRefusesInvalidJobSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadIdempotencyTTL(t *testing.T) {
+	setOAuth(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 24*time.Hour, cfg.Idempotency.TTL)
+
+	t.Setenv("IDEMPOTENCY_TTL", "90m")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 90*time.Minute, cfg.Idempotency.TTL)
+
+	t.Setenv("IDEMPOTENCY_TTL", "0s")
+	_, err = config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "IDEMPOTENCY_TTL")
+}

@@ -3,6 +3,7 @@ package todolist
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/core/api"
@@ -10,6 +11,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/validation"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 )
 
 // Handler implements the /todo-lists operations of the generated StrictServerInterface. It maps
@@ -50,11 +52,18 @@ func (h *Handler) CreateTodoList(
 	if err != nil {
 		return nil, err
 	}
-	list, err := h.svc.Create(ctx, userID, ForCreate{Name: req.Body.Name, Description: req.Body.Description})
+	idem, err := idempotency.NewRequest(ctx, userID, req.Params.IdempotencyKey, http.StatusCreated, render)
+	if err != nil {
+		return nil, err
+	}
+	out, err := h.svc.Create(ctx, userID, ForCreate{Name: req.Body.Name, Description: req.Body.Description}, idem)
 	if err != nil {
 		return nil, mapError(err)
 	}
-	return genapi.CreateTodoList201JSONResponse(toContract(list)), nil
+	if out.Response != nil {
+		return api.StoredResponse(*out.Response), nil
+	}
+	return genapi.CreateTodoList201JSONResponse(toContract(out.Value)), nil
 }
 
 // GetTodoList handles GET /todo-lists/{list-id}.
@@ -129,10 +138,15 @@ func mapError(err error) error {
 		return api.Forbidden(api.ForbiddenMessage(forbidden))
 	case errors.As(err, &invalid):
 		return api.ValidationFailed(invalid)
+	case errors.Is(err, idempotency.ErrKeyReused):
+		return api.IdempotencyKeyReused(err)
 	default:
 		return err
 	}
 }
+
+// render is the body of a create's 201, as an idempotency key stores it.
+func render(l TodoList) any { return toContract(l) }
 
 func toContract(l TodoList) genapi.TodoListResponse {
 	return genapi.TodoListResponse{

@@ -12,7 +12,7 @@ import (
 )
 
 // contractViolation turns a request validation error into a 400 whose item says what's wrong and where, in
-// the service's own words: a parameter by its name, a body member by its JSON Pointer, and a body that can't
+// the service's own words: a parameter or header by its name, a body member by its JSON Pointer, and a body that can't
 // be parsed by the empty pointer. kin-openapi's messages, which quote the schema, are only logged.
 func contractViolation(err error) *api.Error {
 	var reqErr *openapi3filter.RequestError
@@ -35,9 +35,12 @@ func contractViolation(err error) *api.Error {
 		code = validation.CodeRequestDeserializationError
 	}
 	var item genapi.ErrorItem
-	if reqErr.Parameter != nil {
+	switch {
+	case reqErr.Parameter != nil && reqErr.Parameter.In == openapi3.ParameterInHeader:
+		item = api.HeaderError(reqErr.Parameter.Name, code)
+	case reqErr.Parameter != nil:
 		item = api.ParameterError(reqErr.Parameter.Name, code)
-	} else {
+	default:
 		item = api.BodyError(api.JSONPointer(pointer...), code)
 	}
 	return api.ContractViolation([]genapi.ErrorItem{item}, err)

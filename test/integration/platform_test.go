@@ -28,6 +28,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
 )
@@ -70,9 +71,9 @@ func (failingWrites) WriteTuples(context.Context, ...authorization.Tuple) error 
 
 func TestCreateRollsBackWhenTheOwnerTupleFails(t *testing.T) {
 	resetDB(t)
-	service := todolist.NewService(env.app.Pool, todolist.NewRepository(), failingWrites{})
+	service := todolist.NewService(env.app.Pool, todolist.NewRepository(), failingWrites{}, idempotency.NewKeys(idempotency.NewRepository(), time.Hour))
 
-	_, err := service.Create(context.Background(), defaultTestUser, todolist.ForCreate{Name: "Orphan"})
+	_, err := service.Create(context.Background(), defaultTestUser, todolist.ForCreate{Name: "Orphan"}, nil)
 	require.ErrorIs(t, err, authorization.ErrWriteFailed)
 
 	var rows int
