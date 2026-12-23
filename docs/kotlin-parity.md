@@ -25,12 +25,19 @@ Keep these identical in both repos. A change to one belongs in the other in the 
 
 Shared at runtime, not as files:
 
-- **Environment variables:** same names and defaults (`SERVER_PORT`, `LOG_LEVEL`, `DATABASE_*`, `REDIS_*`,
-  `OPENFGA_*`, `AUTHENTICATION_*`, `CORS_ALLOWEDHOSTS`), except that Kotlin's `DATABASE_URL` default is an R2DBC URL
+- **Environment variables:** same names and defaults (`SERVER_PORT`, `LOG_LEVEL`, `DATABASE_*`, `REDIS_*`, `OPENFGA_*`,
+  `AUTHENTICATION_*`, `CORS_ALLOWEDHOSTS`, `JOBS_*`), except that Kotlin's `DATABASE_URL` default is an R2DBC URL
   (`r2dbc:postgresql://localhost:5432/todo`). Go's shutdown setting is `SERVER_SHUTDOWN_TIMEOUT` (15s); Kotlin's are
   `KTOR_SHUTDOWN_GRACE_PERIOD` (5000 ms) and `KTOR_SHUTDOWN_TIMEOUT` (15000 ms).
 - **Logs:** one JSON object per line on stdout, with `request_id` and `trace_id` on lines written during a request.
   Other field names follow each library (`slog` here, logstash-logback-encoder in Kotlin).
+- **Background jobs:** the `job` table and its semantics: claim with `FOR UPDATE SKIP LOCKED`, a lease of the longest
+  handler timeout plus a minute, per-kind timeout (default 4 minutes) and max attempts (default 20, stored in the row),
+  backoff of 2^attempts seconds (at most an hour, 50–100% jitter), recurring rows keyed by kind, and `jobs.purge_dead`
+  hourly with `JOBS_RETENTION` (`336h`). The kinds, their settings and their payloads are shared, so either template's
+  workers run the other's jobs: `authorization.delete_tuples` (100 attempts) with `{"type":"<type>","id":...}`, the type
+  as named in the authorization model (`todo_list`, `todo`). The metrics are `jobs_runs_total{kind,outcome}` and the
+  gauges `jobs_due`, `jobs_dead` and `jobs_lag_seconds` (by `kind`, sampled every 15 seconds) in both.
 - **Redis session layout:** `session:<id>` and the `user:<userId>:sessions` sorted set.
 - **Database pool:** fixed size, with `DATABASE_POOLSIZE` connections as both minimum and maximum.
 - **Request ids:** a generated `X-Request-Id` is 32 hex characters.

@@ -189,7 +189,7 @@ func (s *OpenFGAService) ListResourceIDs(
 	permission Permission,
 	resourceType ResourceType,
 ) ([]uuid.UUID, error) {
-	ctx, span := s.startSpan(ctx, "openfga.listObjects", attribute.String("openfga.type", fgaType(resourceType)),
+	ctx, span := s.startSpan(ctx, "openfga.listObjects", attribute.String("openfga.type", resourceType.ModelName()),
 		attribute.String("openfga.relation", permission.Relation()))
 	defer span.End()
 
@@ -211,7 +211,7 @@ func (s *OpenFGAService) listResourceIDs(
 		Body(fgaclient.ClientListObjectsRequest{
 			User:     "user:" + userID,
 			Relation: permission.Relation(),
-			Type:     fgaType(resourceType),
+			Type:     resourceType.ModelName(),
 		}).
 		Options(fgaclient.ClientListObjectsOptions{AuthorizationModelId: modelID}).
 		Execute()
@@ -280,26 +280,26 @@ func (s *OpenFGAService) DeleteTuples(ctx context.Context, tuples ...Tuple) erro
 
 // DeleteAllTuplesFor implements Service.
 //
-// Not atomic: it enumerates with Read, then deletes in chunks of maxTuplesPerWrite. Services run it
-// alongside the row delete, but Postgres and OpenFGA are separate systems: a total OpenFGA failure
-// rolls the row delete back, while a failure after some chunks succeeded can leave the resource
-// half-cleaned until the (idempotent) delete is retried.
-func (s *OpenFGAService) DeleteAllTuplesFor(ctx context.Context, resource Resource) error {
-	ctx, span := s.startSpan(ctx, "openfga.deleteAllTuplesFor", attribute.String("openfga.object", fgaObject(resource)))
+// Not atomic: it enumerates with Read, then deletes in chunks of maxTuplesPerWrite. A failure after
+// some chunks succeeded leaves the resource half-cleaned until it's retried; it's idempotent, and the
+// DeleteTuplesKind job retries it.
+func (s *OpenFGAService) DeleteAllTuplesFor(ctx context.Context, t ResourceType, id uuid.UUID) error {
+	object := t.ModelName() + ":" + id.String()
+	ctx, span := s.startSpan(ctx, "openfga.deleteAllTuplesFor", attribute.String("openfga.object", object))
 	defer span.End()
 
-	err := s.deleteAllTuplesFor(ctx, resource)
+	err := s.deleteAllTuplesFor(ctx, t, object)
 	return s.finish(ctx, span, err)
 }
 
-func (s *OpenFGAService) deleteAllTuplesFor(ctx context.Context, resource Resource) error {
+func (s *OpenFGAService) deleteAllTuplesFor(ctx context.Context, t ResourceType, object string) error {
 	// Resolves the store the reads below are addressed to.
 	if _, err := s.model(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrWriteFailed, err)
 	}
 	// Phase 1: structural links pointing AT the resource (its children's parent links). This is the
 	// large, possibly multi-chunk set, and none of it grants anyone access to the resource itself.
-	for _, q := range structuralReadQueries(resource) {
+	for _, q := range structuralReadQueries(t, object) {
 		keys, err := s.readAllKeys(ctx, q)
 		if err != nil {
 			return err
@@ -310,7 +310,7 @@ func (s *OpenFGAService) deleteAllTuplesFor(ctx context.Context, resource Resour
 	}
 	// Phase 2: relations held directly ON the resource (owner/editor/viewer). Reached only if phase 1
 	// fully succeeded, so a partial failure never strips the caller's own grant first.
-	keys, err := s.readAllKeys(ctx, readQuery{object: fgaObject(resource)})
+	keys, err := s.readAllKeys(ctx, readQuery{object: object})
 	if err != nil {
 		return err
 	}
@@ -325,14 +325,14 @@ type readQuery struct {
 	relation string
 }
 
-func structuralReadQueries(resource Resource) []readQuery {
-	switch resource.(type) {
-	case TodoList:
-		return []readQuery{{object: "todo:", user: fgaObject(resource), relation: RelationParentList}}
-	case Todo:
+func structuralReadQueries(t ResourceType, object string) []readQuery {
+	switch t {
+	case TypeTodoList:
+		return []readQuery{{object: "todo:", user: object, relation: RelationParentList}}
+	case TypeTodo:
 		return nil
 	default:
-		panic(fmt.Sprintf("authorization: unhandled resource %T", resource))
+		panic(fmt.Sprintf("authorization: unhandled resource type %d", t))
 	}
 }
 
@@ -417,19 +417,8 @@ func (s *OpenFGAService) finish(ctx context.Context, span trace.Span, err error)
 	return err
 }
 
-func fgaType(t ResourceType) string {
-	switch t {
-	case TypeTodoList:
-		return "todo_list"
-	case TypeTodo:
-		return "todo"
-	default:
-		panic(fmt.Sprintf("authorization: unhandled resource type %d", t))
-	}
-}
-
 func fgaObject(r Resource) string {
-	return fgaType(r.ResourceType()) + ":" + r.ResourceID().String()
+	return r.ResourceType().ModelName() + ":" + r.ResourceID().String()
 }
 
 // tupleKey maps a Tuple to an OpenFGA key.

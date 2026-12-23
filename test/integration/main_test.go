@@ -37,6 +37,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/app"
 	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/config"
+	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 )
 
@@ -307,8 +308,24 @@ func hostPort(rawURL string) (string, int, error) {
 // are random per test, so leftovers never collide.
 func resetDB(t *testing.T) {
 	t.Helper()
-	_, err := env.app.Pool.Exec(context.Background(), "TRUNCATE TABLE todo, todo_list")
+	_, err := env.app.Pool.Exec(context.Background(), "TRUNCATE TABLE todo, todo_list, job")
 	require.NoError(t, err)
+}
+
+// runDueJobs runs the jobs that are due, as a worker would (the test app runs none of its own). These include
+// the recurring ones, which the first run registers.
+func runDueJobs(t *testing.T) {
+	t.Helper()
+	env.app.Jobs.RunDue(t.Context(), 100)
+}
+
+// jobCount returns how many jobs of kind exist, due or not.
+func jobCount(t *testing.T, kind jobs.Kind) int {
+	t.Helper()
+	var count int
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT count(*) FROM job WHERE kind = $1", kind.Name).
+		Scan(&count))
+	return count
 }
 
 // client is an HTTP client for one test user. Redirects are not followed, so tests can assert on

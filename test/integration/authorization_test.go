@@ -77,9 +77,9 @@ func TestDeleteAllTuplesForChunks(t *testing.T) {
 	}
 	require.Len(t, fgaTuples(t, "todo:", "todo_list:"+list.ID.String(), "parent_list"), children)
 
-	require.NoError(t, authz.DeleteAllTuplesFor(ctx, list))
+	require.NoError(t, authz.DeleteAllTuplesFor(ctx, authorization.TypeTodoList, list.ID))
 	assert.Empty(t, fgaTuples(t, "todo:", "todo_list:"+list.ID.String(), "parent_list"))
 	assert.Empty(t, fgaTuples(t, "todo_list:"+list.ID.String(), "", ""))
 
-	require.NoError(t, authz.DeleteAllTuplesFor(ctx, list), "idempotent")
+	require.NoError(t, authz.DeleteAllTuplesFor(ctx, authorization.TypeTodoList, list.ID), "idempotent")
 }

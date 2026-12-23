@@ -30,17 +30,20 @@ type Service interface {
 	// DeleteTuples deletes relationship tuples. Returns an error wrapping ErrWriteFailed on failure.
 	DeleteTuples(ctx context.Context, tuples ...Tuple) error
 
-	// DeleteAllTuplesFor deletes every tuple resource participates in: relations held directly on it
-	// (owner/editor/viewer) and structural links pointing at it (its children's parent_list). Call it
-	// when a resource is destroyed so nothing is orphaned. Idempotent.
+	// DeleteAllTuplesFor deletes every tuple the resource of type t with id participates in: relations
+	// held directly on it (owner/editor/viewer) and structural links pointing at it (its children's
+	// parent_list). It takes a type and id rather than a Resource, since that's all a deletion needs.
+	// Call it when a resource is destroyed so nothing is orphaned. Idempotent.
 	//
 	// Ordering guarantee: links pointing at the resource are removed before the relations held on
-	// it, so if deletion fails partway the resource's own grants, including whatever lets the caller
-	// delete it, go last, and the caller can always retry.
+	// it, so if deletion fails partway the resource's own grants go last.
+	//
+	// Services don't call it in a request: they enqueue a DeleteTuplesKind job with the row delete,
+	// which calls it after commit and retries it until it succeeds.
 	//
 	// Whether the operation is atomic is implementation-defined. Returns an error wrapping
 	// ErrWriteFailed on failure.
-	DeleteAllTuplesFor(ctx context.Context, resource Resource) error
+	DeleteAllTuplesFor(ctx context.Context, t ResourceType, id uuid.UUID) error
 }
 
 // Errors returned by Service. Match them with errors.Is, or errors.As for *ForbiddenError.

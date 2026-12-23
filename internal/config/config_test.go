@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,6 +44,32 @@ func TestLoadRefusesWildcardOrigins(t *testing.T) {
 			_, err := config.Load()
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "CORS_ALLOWEDHOSTS")
+		})
+	}
+}
+
+func TestLoadJobsDefaultsAndDurations(t *testing.T) {
+	setOAuth(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, config.Jobs{Workers: 2, Retention: 14 * 24 * time.Hour, PollInterval: time.Second}, cfg.Jobs)
+
+	t.Setenv("JOBS_RETENTION", "72h")
+	t.Setenv("JOBS_POLL_INTERVAL", "500ms")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 72*time.Hour, cfg.Jobs.Retention)
+	assert.Equal(t, 500*time.Millisecond, cfg.Jobs.PollInterval)
+}
+
+func TestLoadRefusesInvalidJobSettings(t *testing.T) {
+	for name, value := range map[string]string{"JOBS_WORKERS": "-1", "JOBS_RETENTION": "0s", "JOBS_POLL_INTERVAL": "0s"} {
+		t.Run(name, func(t *testing.T) {
+			setOAuth(t)
+			t.Setenv(name, value)
+			_, err := config.Load()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), name)
 		})
 	}
 }

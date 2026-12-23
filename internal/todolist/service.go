@@ -11,6 +11,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
+	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 )
 
 // NotFoundError means the list doesn't exist or the user can't see it.
@@ -97,8 +98,8 @@ func (s *Service) Update(ctx context.Context, userID string, in ForUpdate) (Todo
 	})
 }
 
-// Delete deletes a list, its todos (by cascade) and every tuple involving it: its owner/editor/viewer
-// relations and its todos' parent_list links. A tuple-cleanup failure rolls the row delete back.
+// Delete deletes a list and its todos (by cascade), and enqueues a job in the same transaction that deletes every
+// tuple involving it after commit: its owner/editor/viewer relations and its todos' parent_list links.
 // Requires can_delete.
 func (s *Service) Delete(ctx context.Context, userID string, id uuid.UUID) error {
 	notFound := &NotFoundError{ID: id}
@@ -110,7 +111,7 @@ func (s *Service) Delete(ctx context.Context, userID string, id uuid.UUID) error
 		if err := s.repo.Delete(ctx, tx, id); err != nil {
 			return struct{}{}, repository.ReplaceNotFound(err, notFound)
 		}
-		return struct{}{}, s.authz.DeleteAllTuplesFor(ctx, resource)
+		return struct{}{}, jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, authorization.DeleteTuplesPayload(resource))
 	})
 	return err
 }

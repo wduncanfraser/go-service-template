@@ -21,6 +21,7 @@ type Config struct {
 	Database       Database       `envPrefix:"DATABASE_"`
 	Redis          Redis          `envPrefix:"REDIS_"`
 	OpenFGA        OpenFGA        `envPrefix:"OPENFGA_"`
+	Jobs           Jobs           `envPrefix:"JOBS_"`
 	// LogLevel is a log/slog level name: DEBUG, INFO, WARN or ERROR.
 	LogLevel string `env:"LOG_LEVEL" envDefault:"INFO"`
 }
@@ -86,6 +87,16 @@ type Redis struct {
 // Addr returns host:port.
 func (r Redis) Addr() string { return fmt.Sprintf("%s:%d", r.Host, r.Port) }
 
+// Jobs configures the background job workers.
+type Jobs struct {
+	// Workers is how many jobs this replica runs at once. 0 runs none; enqueueing still works.
+	Workers int `env:"WORKERS" envDefault:"2"`
+	// Retention is how long a dead or orphaned job is kept before it's purged.
+	Retention time.Duration `env:"RETENTION" envDefault:"336h"`
+	// PollInterval is how long an idle worker waits before looking for due jobs again.
+	PollInterval time.Duration `env:"POLL_INTERVAL" envDefault:"1s"`
+}
+
 // OpenFGA configures the authorization store.
 //
 // StoreID, when set, is used directly and is the recommended way to point at a store: OpenFGA store
@@ -106,6 +117,13 @@ func Load() (Config, error) {
 	}
 	if cfg.Server.MaxBodyBytes <= 0 {
 		return Config{}, fmt.Errorf("SERVER_MAX_BODY_BYTES must be positive, got %d", cfg.Server.MaxBodyBytes)
+	}
+	if cfg.Jobs.Workers < 0 {
+		return Config{}, fmt.Errorf("JOBS_WORKERS must be 0 or more, got %d", cfg.Jobs.Workers)
+	}
+	if cfg.Jobs.Retention <= 0 || cfg.Jobs.PollInterval <= 0 {
+		return Config{}, fmt.Errorf("JOBS_RETENTION and JOBS_POLL_INTERVAL must be positive, got %s and %s",
+			cfg.Jobs.Retention, cfg.Jobs.PollInterval)
 	}
 	for _, host := range cfg.Cors.AllowedHosts {
 		if strings.Contains(host, "*") {

@@ -4,6 +4,8 @@
 package authorization
 
 import (
+	"fmt"
+
 	"github.com/google/uuid"
 )
 
@@ -11,11 +13,36 @@ import (
 // not an id it doesn't have yet. Every Resource implementation has a ResourceType.
 type ResourceType int
 
-// Resource types. Feature modules add one per resource type they authorize.
+// Resource types. Feature modules add one per resource type they authorize, and its name in ModelName.
 const (
 	TypeTodoList ResourceType = iota + 1
 	TypeTodo
 )
+
+// ModelName is the type's name in the authorization model (fga/authorization-model.fga), e.g. todo_list.
+func (t ResourceType) ModelName() string {
+	switch t {
+	case TypeTodoList:
+		return "todo_list"
+	case TypeTodo:
+		return "todo"
+	default:
+		panic(fmt.Sprintf("authorization: unhandled resource type %d", t))
+	}
+}
+
+// resourceTypes lists every ResourceType, for ResourceTypeNamed.
+var resourceTypes = []ResourceType{TypeTodoList, TypeTodo}
+
+// ResourceTypeNamed returns the type named name in the authorization model, and whether there is one.
+func ResourceTypeNamed(name string) (ResourceType, bool) {
+	for _, t := range resourceTypes {
+		if t.ModelName() == name {
+			return t, true
+		}
+	}
+	return 0, false
+}
 
 // Resource identifies something a Permission is checked against and tuples are written about.
 //
