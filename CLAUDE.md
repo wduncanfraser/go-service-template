@@ -36,7 +36,7 @@ Or `docker compose up` for the full stack. App on `http://localhost:8080`, Swagg
 ## Relationship to ktor-koin-template
 
 This template serves the identical API on the identical DB schema as its Kotlin sibling. `docs/kotlin-parity.md`
-lists what is shared (contracts, migrations, `fga/`, `e2e/`, env vars, Valkey session layout) and the deliberate
+lists what is shared (contracts, migrations, `fga/`, `e2e/`, env vars, Redis session layout) and the deliberate
 behavioral differences. Keep shared files byte-identical. If you change behavior covered there, update that file.
 Don't introduce new differences casually. Comparisons with the Kotlin template belong only in that file: the README and
 code comments describe this template on its own.
