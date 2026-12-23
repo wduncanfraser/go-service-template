@@ -319,7 +319,7 @@ type client struct {
 	cookie string
 }
 
-// newClient signs in as userID by writing a session straight to Valkey and signing its cookie.
+// newClient signs in as userID by writing a session straight to Redis and signing its cookie.
 func newClient(t *testing.T, userID string) *client {
 	t.Helper()
 	refresh := "unused"
@@ -339,7 +339,7 @@ func sessionCookie(t *testing.T, userID string, ttl time.Duration, refreshToken 
 		RefreshToken: refreshToken,
 		Expiration:   time.Now().Add(ttl),
 	}
-	require.NoError(t, authn.NewSessionStore(env.app.Valkey).Write(context.Background(), id, session))
+	require.NoError(t, authn.NewSessionStore(env.app.Redis).Write(context.Background(), id, session))
 	key, err := env.cfg.Authentication.SigningKey()
 	require.NoError(t, err)
 	return authn.NewSigner(key).Sign(id)

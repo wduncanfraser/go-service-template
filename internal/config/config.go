@@ -76,7 +76,7 @@ type Database struct {
 	PoolSize int32  `env:"POOLSIZE" envDefault:"10"`
 }
 
-// Redis configures the Valkey (Redis-compatible) session store.
+// Redis configures the Redis session store.
 type Redis struct {
 	Host     string `env:"HOST" envDefault:"localhost"`
 	Port     int    `env:"PORT" envDefault:"6379"`

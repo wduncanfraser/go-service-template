@@ -37,14 +37,14 @@ api/                   bundled OpenAPI spec (embedded for /swagger and request v
 internal/
   app/                 wiring (app.go) and the HTTP router + middleware chain (router.go)
   config/              env-var config
-  authn/               sessions (Valkey), signed cookies, Discord OAuth, /login /callback /logout /sessions
+  authn/               sessions (Redis), signed cookies, Discord OAuth, /login /callback /logout /sessions
   core/                shared building blocks
     api/               RFC 9457 Problem Details errors + writer, pagination params, id parsing
     authorization/     AuthorizationService interface + OpenFGA implementation
     domain/            Page[T]
     repository/        error classification (ErrNotFound/…), pagination math, lock timeout
     validation/        small field-rule validator (ItemName, MinLength, …)
-  platform/            infrastructure: database (pool, InTx), valkey, telemetry, logging, health, httpx
+  platform/            infrastructure: database (pool, InTx), redisclient, telemetry, logging, health, httpx
   todolist/  todo/     feature modules (see below)
   gen/                 generated code; never edit
 db/                    migrations, queries (sqlc), schema dump
@@ -147,11 +147,11 @@ source of truth.
 ## Observability
 
 - **Tracing.** OpenTelemetry spans for inbound HTTP (`otelhttp`, named by route, e.g.
-  `GET /api/v1/todo-lists/{list_id}`), outbound HTTP (OAuth, OpenFGA), Postgres (`otelpgx`), Valkey (`redisotel`), and
+  `GET /api/v1/todo-lists/{list_id}`), outbound HTTP (OAuth, OpenFGA), Postgres (`otelpgx`), Redis (`redisotel`), and
   logical `openfga.*` spans. Providers are passed explicitly, not set as OTel globals, which keeps tests isolated.
 - **Metrics.** OTel metrics plus the Go runtime and process collectors, served in Prometheus format at `/metrics`.
-  This includes `http_server_request_duration_seconds`, `pgxpool_*` and Valkey pool metrics.
-- **Health.** `/health` pings Postgres and Valkey, and asks OpenFGA for the store's model. Results are cached for 1s.
+  This includes `http_server_request_duration_seconds`, `pgxpool_*` and Redis pool metrics.
+- **Health.** `/health` pings Postgres and Redis, and asks OpenFGA for the store's model. Results are cached for 1s.
   The service starts while any of them is down: each is connected on first use (the OpenFGA store and model are
   resolved then, and kept), and `/health` reports unready until all three answer.
 - **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
@@ -166,7 +166,7 @@ deploys the service. Opt in with the standard env vars:
 OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make run
 ```
 
-`TestRequestTracing` asserts that DB, Valkey and OpenFGA spans nest under the request's server span, and that
+`TestRequestTracing` asserts that DB, Redis and OpenFGA spans nest under the request's server span, and that
 consecutive requests get separate traces.
 
 ## Configuration
@@ -260,7 +260,7 @@ with the dbmate Go library (versioned in `go.mod`).
   - `TestMain` starts Postgres, Valkey and OpenFGA with Testcontainers once per run, applies `db/migrations` with
     dbmate (as a library), and provisions the OpenFGA store from `fga/authorization-model.fga`.
   - It then serves the fully wired app from `httptest.Server`.
-  - `newClient(t, userID)` signs in by writing a session to Valkey and signing its cookie.
+  - `newClient(t, userID)` signs in by writing a session to Redis and signing its cookie.
   - `resetDB` truncates tables between tests.
   - A stand-in for Discord's token and identity endpoints runs in the test process, so sign-in and session refresh
     are tested without Discord.
@@ -346,6 +346,6 @@ A few behaviors are deliberate and worth knowing before you build on the templat
   `code`) or Discord rejects the code, and 502 when Discord can't be reached or fails. The `oauth_state` cookie is
   cleared on every callback, since a state is single use.
 - **OAuth tokens never leave the server.** `GET /sessions` returns `{userId, expiration}` only. Tokens are stored in
-  Valkey with the session and refreshed automatically when it nears expiry.
+  Redis with the session and refreshed automatically when it nears expiry.
 - **Login is CSRF-protected.** The OAuth `state` is bound to the browser with a short-lived cookie and checked on
   `/callback`.

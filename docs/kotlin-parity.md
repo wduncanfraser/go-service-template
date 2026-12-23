@@ -31,7 +31,7 @@ Shared at runtime, not as files:
   `KTOR_SHUTDOWN_GRACE_PERIOD` (5000 ms) and `KTOR_SHUTDOWN_TIMEOUT` (15000 ms).
 - **Logs:** one JSON object per line on stdout, with `request_id` and `trace_id` on lines written during a request.
   Other field names follow each library (`slog` here, logstash-logback-encoder in Kotlin).
-- **Valkey session layout:** `session:<id>` and the `user:<userId>:sessions` sorted set.
+- **Redis session layout:** `session:<id>` and the `user:<userId>:sessions` sorted set.
 - **Database pool:** fixed size, with `DATABASE_POOLSIZE` connections as both minimum and maximum.
 - **Request ids:** a generated `X-Request-Id` is 32 hex characters.
 - **Session cookie:** both sign `<id>/<hex HMAC-SHA256>` with the same default key. Kotlin percent-encodes the `/` as
@@ -50,7 +50,7 @@ Behaviors that intentionally match:
 
 - CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials, refuses a wildcard
   at startup, and serves any other origin without CORS headers;
-- the service won't start without the OAuth client id and secret, but starts while Postgres, Valkey or OpenFGA is
+- the service won't start without the OAuth client id and secret, but starts while Postgres, Redis or OpenFGA is
   down (the OpenFGA store and model are resolved on first use, and kept), and `/health` reports unready until all
   three answer;
 - a path id that isn't a hyphenated UUID (any case) returns 404;
