@@ -67,22 +67,22 @@ func TestCreateTodoList(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 
-	t.Run("returns 422 for a name over the length limit", func(t *testing.T) {
+	t.Run("returns 400 for a name over the length limit", func(t *testing.T) {
 		var problem genapi.ProblemDetails
 		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: strings.Repeat("x", 256)}, &problem)
-		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
-		assert.Equal(t, api.TypeValidationFailed, problem.Type)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
+		assert.Equal(t, api.TypeBadRequest, problem.Type)
 		require.NotNil(t, problem.Errors)
 		pointer := "/name"
-		want := genapi.ErrorItem{Pointer: &pointer, Code: "INVALID_SIZE", Detail: "Must have at most 255 characters."}
+		want := genapi.ErrorItem{Pointer: &pointer, Code: "INVALID_SIZE", Detail: "Does not meet the length constraint."}
 		assert.Equal(t, []genapi.ErrorItem{want}, *problem.Errors)
 		assert.True(t, strings.HasPrefix(problem.Instance, "urn:request:"))
 	})
 
-	t.Run("returns 422 for an empty description", func(t *testing.T) {
+	t.Run("returns 400 for an empty description", func(t *testing.T) {
 		empty := ""
 		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "x", Description: &empty}, nil)
-		assert.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 
 	t.Run("returns 401 without a session cookie", func(t *testing.T) {

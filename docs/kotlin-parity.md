@@ -44,13 +44,7 @@ the migrations. CI ignores that line.
 
 ## Behavioral differences
 
-The last column says how each difference is resolved. "Planned" names the behavior every template is moving to; "No"
-marks a deliberate difference.
-
-| Behavior | Go | Kotlin | Resolution |
-|---|---|---|---|
-| Empty `name` | 400 (spec validation at the edge) | 422 (service validation) | No: Go decodes missing fields to zero values, so it validates against the schema first; `minLength` is caught there. Missing fields are 400 in both. |
-| A body that is valid JSON but not an object (`[]`) | item `INVALID_FORMAT` at pointer `""` | item `REQUEST_DESERIALIZATION_ERROR` at pointer `""` | No: kotlinx.serialization's message doesn't tell a wrong root type from broken JSON, and Kotlin doesn't read the library's message beyond the failing path |
+There are none at the HTTP edge: both validate requests against the bundled spec before a handler runs.
 
 Behaviors that intentionally match:
 
