@@ -55,6 +55,7 @@ type routerDeps struct {
 	telemetry     *telemetry.Telemetry
 	pool          *pgxpool.Pool
 	valkey        *redis.Client
+	openfga       health.Pinger
 	authenticator *authn.Authenticator
 	api           apiServer
 }
@@ -91,7 +92,7 @@ func newRouter(d routerDeps) (http.Handler, error) {
 	mux.Handle(APIBasePath+"/",
 		d.authenticator.RequireSession(limitBody(validator(otelhttp.RouteMiddleware(apiMux)))))
 	d.authenticator.RegisterRoutes(mux)
-	mux.Handle("GET /health", health.Handler(d.pool, d.valkey))
+	mux.Handle("GET /health", health.Handler(d.pool, d.valkey, d.openfga))
 	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
 	mux.HandleFunc("GET /swagger", swaggerUI)
 	mux.HandleFunc("GET /swagger/todo.yaml", swaggerSpec)
