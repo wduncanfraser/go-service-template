@@ -376,7 +376,14 @@ func anonymousClient(t *testing.T) *client {
 // get sends a GET to path (outside /api/v1) with the client's cookie.
 func (c *client) get(path string) *http.Response {
 	c.t.Helper()
-	req, err := http.NewRequest(http.MethodGet, env.server.URL+path, nil)
+	return c.send(http.MethodGet, path)
+}
+
+// send sends a request with no body to path (not under /api/v1), with the client's cookie, and returns the response
+// unread.
+func (c *client) send(method, path string) *http.Response {
+	c.t.Helper()
+	req, err := http.NewRequest(method, env.server.URL+path, nil)
 	require.NoError(c.t, err)
 	if c.cookie != "" {
 		req.Header.Set("Cookie", c.cookie)
