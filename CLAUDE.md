@@ -53,6 +53,8 @@ constructed in `internal/app/app.go`.
 - **DB.** Queries live in `db/queries/*.sql`, annotated for sqlc (`-- name: X :one|:many|:exec|:execrows`), and the
   schema comes from `db/migrations`. Run `make generate-db`.
 - CI fails on generated-code drift, so commit the regenerated output.
+- Contract changes within `/api/v1` must be backward compatible: CI's `api-breaking-changes` job (oasdiff against
+  `main`) fails on a break, and a breaking change means a new path version (README's API versioning section).
 
 ### Layered feature modules (`internal/todolist`, `internal/todo`)
 
@@ -186,9 +188,10 @@ dbmate: create with `dbmate new <name>`, apply with `dbmate up` (this re-dumps `
 
 ### Image pins
 
-Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked) and are copied into
-`test/integration/main_test.go` and workflow `services:`. `scripts/check-image-pins.sh` fails CI if a copy differs;
-`--fix` rewrites the copies. Change a tag in `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
+Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked; `redocly/cli`, used by `contracts/*.sh`, is a
+`compose.yaml` service under the `tools` profile) and are copied into `test/integration/main_test.go` and workflow
+`services:`. `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix` rewrites the copies. Change a tag in
+`compose.yaml`/the Dockerfile first, then run the script with `--fix`.
 
 ## Style
 
