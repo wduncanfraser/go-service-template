@@ -12,6 +12,7 @@ compose.yaml
 Makefile
 README.md
 CLAUDE.md
+docs/
 codecov.yml
 redocly.yaml
 .yamlfmt.yaml

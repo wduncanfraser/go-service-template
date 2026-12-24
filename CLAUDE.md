@@ -38,8 +38,8 @@ Or `docker compose up` for the full stack. App on `http://localhost:8080`, Swagg
 This template serves the identical API on the identical DB schema as its Kotlin sibling. `docs/kotlin-parity.md`
 lists what is shared (contracts, migrations, `fga/`, `e2e/`, env vars, Redis session layout) and the deliberate
 behavioral differences. Keep shared files byte-identical. If you change behavior covered there, update that file.
-Don't introduce new differences casually. Comparisons with the Kotlin template belong only in that file: the README and
-code comments describe this template on its own.
+Don't introduce new differences casually. Comparisons with the Kotlin template belong only in that file: the README, the
+other `docs/` files and code comments describe this template on its own.
 
 ## Architecture
 
@@ -54,7 +54,7 @@ constructed in `internal/app/app.go`.
   schema comes from `db/migrations`. Run `make generate-db`.
 - CI fails on generated-code drift, so commit the regenerated output.
 - Contract changes within `/api/v1` must be backward compatible: CI's `api-breaking-changes` job (oasdiff against
-  `main`) fails on a break, and a breaking change means a new path version (README's API versioning section).
+  `main`) fails on a break, and a breaking change means a new path version (`docs/api.md`, Versioning).
 
 ### Layered feature modules (`internal/todolist`, `internal/todo`)
 
@@ -154,8 +154,8 @@ job commits with the change; it's the only part of the queue they use. A `jobs.H
 are the deployment settings); pass it to `jobs.NewWorker` in `internal/app/app.go`. Handlers must be idempotent
 (at-least-once: a lost lease reruns one). A non-zero `Interval` makes a kind recurring (one row, rescheduled after each
 run). `App.Run` runs the workers, which sample the queue into the `jobs.due`/`jobs.dead`/`jobs.lag` gauges;
-`JOBS_WORKERS=0` runs none (integration tests call `runDueJobs(t)` instead). Semantics are in the README's Background
-jobs section.
+`JOBS_WORKERS=0` runs none (integration tests call `runDueJobs(t)` instead). Semantics are in
+`docs/background-jobs.md`.
 
 ### Idempotency keys (`internal/platform/idempotency`)
 
@@ -167,8 +167,8 @@ s.idem, tx, req, create)` inside its `database.InTx` (`s.idem` is the `*idempote
 `idempotency.NewKeys(ttl)`), so the key row (`idempotency_key`, read and written by the unexported
 `idempotencyRepository`) commits with the resource. A key reused with a different fingerprint is
 `idempotency.ErrKeyReused` → `api.IdempotencyKeyReused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`;
-`idempotency.PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in the README's
-Idempotency keys section.
+`idempotency.PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in
+`docs/idempotency.md`.
 
 Both packages keep the same boundary, as should any mechanism reused across features: export only what using it takes
 plus the caller's transaction (`db.DBTX`), and keep the repository and its row types unexported.
@@ -206,6 +206,14 @@ Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked; `redo
 `compose.yaml` service under the `tools` profile) and are copied into `test/integration/main_test.go` and workflow
 `services:`. `scripts/check-image-pins.sh` fails CI if a copy differs; `--fix` rewrites the copies. Change a tag in
 `compose.yaml`/the Dockerfile first, then run the script with `--fix`.
+
+## Documentation
+
+The README is the at-a-glance page: what the template is, its layout, running it, the commands, configuration and the
+API's client-facing behaviors. Everything else is a topic doc under `docs/` (architecture, API, authentication,
+authorization, background jobs, idempotency, concurrency, observability, database, deployment, testing, CI), indexed at
+the end of the README. A new mechanism gets its own doc and an index row, not a README section; keep the file names the
+same as in ktor-koin-template.
 
 ## Style
 

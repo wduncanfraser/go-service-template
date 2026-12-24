@@ -27,7 +27,7 @@ var todoColumns = []string{
 //
 // Single-row reads and writes are static sqlc queries (db/queries/todo.sql). The paged, filtered
 // listings are dynamic: their WHERE clause depends on the request, so they are built with squirrel.
-// That is the template's pattern for list and search endpoints; see the README.
+// That is the template's pattern for list and search endpoints; see docs/architecture.md.
 type Repository struct{}
 
 // NewRepository returns a Repository.
