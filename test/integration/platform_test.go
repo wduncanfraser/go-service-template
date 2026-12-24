@@ -40,7 +40,7 @@ func TestInTxRollsBackOnError(t *testing.T) {
 	sentinel := errors.New("abort")
 
 	_, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (struct{}, error) {
-		_, err := db.New(tx).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "rolled back", CreatedByUserID: "u"})
+		_, err := db.New(tx).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "rolled back", CreatedByUserID: "u"})
 		require.NoError(t, err)
 		return struct{}{}, sentinel
 	})
@@ -54,7 +54,7 @@ func TestRepositoryErrorClassification(t *testing.T) {
 	resetDB(t)
 	ctx := context.Background()
 
-	_, err := db.New(env.app.Pool).UpsertTodo(ctx, db.UpsertTodoParams{
+	_, err := db.New(env.app.Pool).InsertTodo(ctx, db.InsertTodoParams{
 		ID: uuid.New(), Name: "orphan", TodoListID: uuid.New(), CreatedByUserID: "u",
 	})
 	assert.ErrorIs(t, repository.Wrap(err), repository.ErrConstraintViolation, "foreign key violation")
@@ -85,7 +85,7 @@ func TestLockWaitsForTheHolderToCommit(t *testing.T) {
 	resetDB(t)
 	ctx := context.Background()
 	id := uuid.New()
-	_, err := db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "before", CreatedByUserID: "u"})
+	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "before", CreatedByUserID: "u"})
 	require.NoError(t, err)
 
 	holder, err := env.app.Pool.Begin(ctx)
@@ -111,7 +111,7 @@ func TestLockWaitsForTheHolderToCommit(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	_, err = db.New(holder).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "after", CreatedByUserID: "u"})
+	_, err = db.New(holder).UpdateTodoList(ctx, db.UpdateTodoListParams{ID: id, Name: "after", CreatedByUserID: "u", Version: 1})
 	require.NoError(t, err)
 	require.NoError(t, holder.Commit(ctx))
 
@@ -124,7 +124,7 @@ func TestLockTimeout(t *testing.T) {
 	resetDB(t)
 	ctx := context.Background()
 	id := uuid.New()
-	_, err := db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: id, Name: "locked", CreatedByUserID: "u"})
+	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "locked", CreatedByUserID: "u"})
 	require.NoError(t, err)
 
 	holder, err := env.app.Pool.Begin(ctx)
@@ -148,14 +148,14 @@ func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
 	ctx := context.Background()
 	repo := todolist.NewRepository()
 	existing, later := uuid.New(), uuid.New()
-	_, err := db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: existing, Name: "existing", CreatedByUserID: "u"})
+	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: existing, Name: "existing", CreatedByUserID: "u"})
 	require.NoError(t, err)
 	ids := []uuid.UUID{existing, later}
 
 	totals, err := database.InReadSnapshot(ctx, env.app.Pool, func(tx pgx.Tx) ([2]int, error) {
 		before, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
 		require.NoError(t, err)
-		_, err = db.New(env.app.Pool).UpsertTodoList(ctx, db.UpsertTodoListParams{ID: later, Name: "later", CreatedByUserID: "u"})
+		_, err = db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: later, Name: "later", CreatedByUserID: "u"})
 		require.NoError(t, err)
 		after, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
 		require.NoError(t, err)

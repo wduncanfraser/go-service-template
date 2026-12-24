@@ -60,9 +60,10 @@ func (r *Repository) Get(ctx context.Context, q db.DBTX, id uuid.UUID, forUpdate
 	return toDomain(row), repository.Wrap(err)
 }
 
-// Upsert inserts or updates a list and returns the stored row.
-func (r *Repository) Upsert(ctx context.Context, q db.DBTX, l forSave) (TodoList, error) {
-	row, err := db.New(q).UpsertTodoList(ctx, db.UpsertTodoListParams{
+// Insert creates a list at version 1 and returns the stored row. An existing id is a constraint violation, never an
+// overwrite.
+func (r *Repository) Insert(ctx context.Context, q db.DBTX, l forSave) (TodoList, error) {
+	row, err := db.New(q).InsertTodoList(ctx, db.InsertTodoListParams{
 		ID:              l.ID,
 		Name:            l.Name,
 		Description:     l.Description,
@@ -71,9 +72,31 @@ func (r *Repository) Upsert(ctx context.Context, q db.DBTX, l forSave) (TodoList
 	return toDomain(row), repository.Wrap(err)
 }
 
-// Delete deletes a list, cascading to its todos. Returns repository.ErrNotFound if nothing was deleted.
-func (r *Repository) Delete(ctx context.Context, q db.DBTX, id uuid.UUID) error {
-	return repository.ExpectOne(db.New(q).DeleteTodoList(ctx, id))
+// Update persists what the domain saves (every field of forSave, as Insert does; which may change is the domain's rule)
+// and increments the version. The write is guarded by version, the version the caller read under lock, so it can't
+// overwrite a change it didn't see. Returns repository.ErrNotFound if the list is gone or its version is no longer
+// version.
+func (r *Repository) Update(ctx context.Context, q db.DBTX, l forSave, version int64) (TodoList, error) {
+	row, err := db.New(q).UpdateTodoList(ctx, db.UpdateTodoListParams{
+		ID:              l.ID,
+		Name:            l.Name,
+		Description:     l.Description,
+		CreatedByUserID: l.CreatedByUserID,
+		Version:         version,
+	})
+	return toDomain(row), repository.Wrap(err)
+}
+
+// Delete deletes a list, cascading to its todos. With a version, it deletes only if the list is still at that
+// version. Returns repository.ErrNotFound if nothing was deleted.
+func (r *Repository) Delete(ctx context.Context, q db.DBTX, id uuid.UUID, version *int64) error {
+	queries := db.New(q)
+	if version == nil {
+		return repository.ExpectOne(queries.DeleteTodoList(ctx, id))
+	}
+	return repository.ExpectOne(queries.DeleteTodoListAtVersion(
+		ctx, db.DeleteTodoListAtVersionParams{ID: id, Version: *version},
+	))
 }
 
 func toDomain(row db.TodoList) TodoList {
@@ -84,5 +107,6 @@ func toDomain(row db.TodoList) TodoList {
 		CreatedByUserID: row.CreatedByUserID,
 		CreatedAt:       row.CreatedAt.UTC(),
 		UpdatedAt:       row.UpdatedAt.UTC(),
+		Version:         row.Version,
 	}
 }

@@ -101,6 +101,12 @@ is the reference example** (`internal/todo/repository.go`):
 `FOR UPDATE` under a `SET LOCAL lock_timeout` (`repository.SetLocalLockTimeout`). A lock wait that times out becomes
 `ErrLockTimeout` instead of hanging a pool connection.
 
+Business rules live in the domain, not in SQL. An update applies the change to the row it read through the domain model
+(`forSave.apply`, which keeps an existing completion time), then writes all of `forSave` with an explicit `UPDATE`,
+guarded by the version read (see [Concurrent updates](#concurrent-updates)). Which fields may change is the domain's
+rule: the repository adds only the version increment and its guard. There's no upsert: a create is a plain `INSERT`, so
+an existing id is a constraint violation rather than an overwrite.
+
 Paged listings run a count query and a page query in `database.InReadSnapshot`, a `REPEATABLE READ READ ONLY`
 transaction. Under Postgres's default isolation each statement takes a new snapshot, so with `InTx` a write committed
 between the two queries could make the total disagree with the rows.
@@ -249,6 +255,28 @@ for each create and the same value on each retry of it.
 A service makes a create idempotent by running it through `idempotency.Run` inside its transaction, with the
 `idempotency.Request` its handler built from the header (`idempotency.NewRequest`); the handler answers with the stored
 response (`api.StoredResponse`) when there is one.
+
+## Concurrent updates
+
+Todo lists and todos carry a `version`: 1 when created, and one higher after each update. Reads, updates and creates
+return it in the body and as a strong `ETag` (`"3"`). The updates and deletes (`PUT` and `DELETE` on
+`/api/v1/todo-lists/{list-id}` and `/api/v1/todo-lists/{list-id}/todos/{todo-id}`) take an optional `If-Match` header,
+so two clients editing the same resource can't silently overwrite each other.
+
+- **Use.** Send the `ETag` of the version the client last read (or `"<version>"` from a listing). If the resource has
+  changed since, nothing is written and the response is a 412 (`precondition-failed`): read it again, reapply the
+  change, and retry. `*` requires only that the resource exists. Without `If-Match` the change applies whatever the
+  version, so the last write wins.
+- **Comparison.** Strong (RFC 9110): a weak tag (`W/"3"`) never matches. A list of tags matches if any one does. A
+  malformed header is a 400.
+- **Order.** The authorization check comes first, then existence, then the version: a caller without access gets the 404
+  or 403 they'd get anyway, never a 412.
+- **How.** The service reads the row `FOR UPDATE`, compares its version with `If-Match`, applies the change in the
+  domain, and writes it with `UPDATE ... SET version = version + 1 WHERE id = $1 AND version = $2`. The lock makes the
+  comparison hold until the write; the version in the `WHERE` is a guard, so a write path that skips the lock fails (a
+  500) instead of losing an update. A delete with `If-Match` reads under lock and compares the same way.
+- **Creates.** A 201 carries the new resource's `ETag`. An idempotent replay carries the `ETag` of the stored body,
+  which may be stale by then; using it gets a 412.
 
 ## Observability
 
@@ -485,6 +513,9 @@ A few behaviors are deliberate and worth knowing before you build on the templat
 - **Retries of a create are safe with an `Idempotency-Key`.** A key reused for a different request is a 422
   (`idempotency-key-reused`), and one that's empty or over 255 characters a 400; see [Idempotency
   keys](#idempotency-keys).
+- **Changes can be conditional.** `PUT` and `DELETE` take an optional `If-Match`; a stale one is a 412
+  (`precondition-failed`), and one that isn't `*` or a list of entity tags a 400. See [Concurrent
+  updates](#concurrent-updates).
 - **Paging is bounded.** `pageSize` must be 1–100 (default 20) and `page` at least 1; anything else is a 400.
 - **Malformed ids are 404s.** A path id that isn't a hyphenated UUID (any case) can't name an existing resource, so it
   gets the same 404 as an unknown id. The braced, URN and unhyphenated forms are refused, so each resource has one

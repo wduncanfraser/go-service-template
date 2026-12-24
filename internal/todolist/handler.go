@@ -63,7 +63,9 @@ func (h *Handler) CreateTodoList(
 	if out.Response != nil {
 		return api.StoredResponse(*out.Response), nil
 	}
-	return genapi.CreateTodoList201JSONResponse(toContract(out.Value)), nil
+	return genapi.CreateTodoList201JSONResponse{
+		Body: toContract(out.Value), Headers: genapi.CreateTodoList201ResponseHeaders{ETag: api.ETag(out.Value.Version)},
+	}, nil
 }
 
 // GetTodoList handles GET /todo-lists/{list-id}.
@@ -83,7 +85,9 @@ func (h *Handler) GetTodoList(
 	if err != nil {
 		return nil, mapError(err)
 	}
-	return genapi.GetTodoList200JSONResponse(toContract(list)), nil
+	return genapi.GetTodoList200JSONResponse{
+		Body: toContract(list), Headers: genapi.GetTodoList200ResponseHeaders{ETag: api.ETag(list.Version)},
+	}, nil
 }
 
 // UpdateTodoList handles PUT /todo-lists/{list-id}.
@@ -99,11 +103,14 @@ func (h *Handler) UpdateTodoList(
 	if err != nil {
 		return nil, err
 	}
-	list, err := h.svc.Update(ctx, userID, ForUpdate{ID: id, Name: req.Body.Name, Description: req.Body.Description})
+	in := ForUpdate{ID: id, Name: req.Body.Name, Description: req.Body.Description}
+	list, err := h.svc.Update(ctx, userID, in, api.ParseIfMatch(req.Params.IfMatch))
 	if err != nil {
 		return nil, mapError(err)
 	}
-	return genapi.UpdateTodoList200JSONResponse(toContract(list)), nil
+	return genapi.UpdateTodoList200JSONResponse{
+		Body: toContract(list), Headers: genapi.UpdateTodoList200ResponseHeaders{ETag: api.ETag(list.Version)},
+	}, nil
 }
 
 // DeleteTodoList handles DELETE /todo-lists/{list-id}.
@@ -119,7 +126,7 @@ func (h *Handler) DeleteTodoList(
 	if err != nil {
 		return nil, err
 	}
-	if err := h.svc.Delete(ctx, userID, id); err != nil {
+	if err := h.svc.Delete(ctx, userID, id, api.ParseIfMatch(req.Params.IfMatch)); err != nil {
 		return nil, mapError(err)
 	}
 	return genapi.DeleteTodoList204Response{}, nil
@@ -140,6 +147,8 @@ func mapError(err error) error {
 		return api.ValidationFailed(invalid)
 	case errors.Is(err, idempotency.ErrKeyReused):
 		return api.IdempotencyKeyReused(err)
+	case errors.Is(err, domain.ErrPreconditionFailed):
+		return api.PreconditionFailed(err)
 	default:
 		return err
 	}
@@ -156,6 +165,7 @@ func toContract(l TodoList) genapi.TodoListResponse {
 		CreatedBy:   l.CreatedByUserID,
 		CreatedAt:   l.CreatedAt,
 		UpdatedAt:   l.UpdatedAt,
+		Version:     l.Version,
 	}
 }
 

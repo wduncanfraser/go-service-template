@@ -36,8 +36,25 @@ func (q *Queries) DeleteTodoList(ctx context.Context, id uuid.UUID) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const deleteTodoListAtVersion = `-- name: DeleteTodoListAtVersion :execrows
+DELETE FROM todo_list WHERE id = $1 AND version = $2
+`
+
+type DeleteTodoListAtVersionParams struct {
+	ID      uuid.UUID `db:"id"`
+	Version int64     `db:"version"`
+}
+
+func (q *Queries) DeleteTodoListAtVersion(ctx context.Context, arg DeleteTodoListAtVersionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTodoListAtVersion, arg.ID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getTodoList = `-- name: GetTodoList :one
-SELECT id, name, description, created_by_user_id, created_at, updated_at FROM todo_list WHERE id = $1
+SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list WHERE id = $1
 `
 
 func (q *Queries) GetTodoList(ctx context.Context, id uuid.UUID) (TodoList, error) {
@@ -50,12 +67,13 @@ func (q *Queries) GetTodoList(ctx context.Context, id uuid.UUID) (TodoList, erro
 		&i.CreatedByUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Version,
 	)
 	return i, err
 }
 
 const getTodoListForUpdate = `-- name: GetTodoListForUpdate :one
-SELECT id, name, description, created_by_user_id, created_at, updated_at FROM todo_list WHERE id = $1 FOR UPDATE
+SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetTodoListForUpdate(ctx context.Context, id uuid.UUID) (TodoList, error) {
@@ -68,12 +86,47 @@ func (q *Queries) GetTodoListForUpdate(ctx context.Context, id uuid.UUID) (TodoL
 		&i.CreatedByUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const insertTodoList = `-- name: InsertTodoList :one
+INSERT INTO todo_list (id, name, description, created_by_user_id)
+VALUES ($1, $2, $3, $4)
+RETURNING id, name, description, created_by_user_id, created_at, updated_at, version
+`
+
+type InsertTodoListParams struct {
+	ID              uuid.UUID `db:"id"`
+	Name            string    `db:"name"`
+	Description     *string   `db:"description"`
+	CreatedByUserID string    `db:"created_by_user_id"`
+}
+
+// InsertTodoList creates a list at version 1. An existing id is a constraint violation, never an overwrite.
+func (q *Queries) InsertTodoList(ctx context.Context, arg InsertTodoListParams) (TodoList, error) {
+	row := q.db.QueryRow(ctx, insertTodoList,
+		arg.ID,
+		arg.Name,
+		arg.Description,
+		arg.CreatedByUserID,
+	)
+	var i TodoList
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Description,
+		&i.CreatedByUserID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
 	)
 	return i, err
 }
 
 const listTodoListsByIDs = `-- name: ListTodoListsByIDs :many
-SELECT id, name, description, created_by_user_id, created_at, updated_at FROM todo_list
+SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list
 WHERE id = ANY($1::uuid[])
 ORDER BY created_at ASC
 LIMIT $3 OFFSET $2
@@ -101,6 +154,7 @@ func (q *Queries) ListTodoListsByIDs(ctx context.Context, arg ListTodoListsByIDs
 			&i.CreatedByUserID,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}
@@ -112,28 +166,31 @@ func (q *Queries) ListTodoListsByIDs(ctx context.Context, arg ListTodoListsByIDs
 	return items, nil
 }
 
-const upsertTodoList = `-- name: UpsertTodoList :one
-INSERT INTO todo_list (id, name, description, created_by_user_id)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (id) DO UPDATE SET
-    name = excluded.name,
-    description = excluded.description
-RETURNING id, name, description, created_by_user_id, created_at, updated_at
+const updateTodoList = `-- name: UpdateTodoList :one
+UPDATE todo_list
+SET name = $1, description = $2, created_by_user_id = $3, version = version + 1
+WHERE id = $4 AND version = $5
+RETURNING id, name, description, created_by_user_id, created_at, updated_at, version
 `
 
-type UpsertTodoListParams struct {
-	ID              uuid.UUID `db:"id"`
+type UpdateTodoListParams struct {
 	Name            string    `db:"name"`
 	Description     *string   `db:"description"`
 	CreatedByUserID string    `db:"created_by_user_id"`
+	ID              uuid.UUID `db:"id"`
+	Version         int64     `db:"version"`
 }
 
-func (q *Queries) UpsertTodoList(ctx context.Context, arg UpsertTodoListParams) (TodoList, error) {
-	row := q.db.QueryRow(ctx, upsertTodoList,
-		arg.ID,
+// UpdateTodoList persists what the domain saves (every column InsertTodoList writes; which may change is the domain's
+// rule) and increments the version, guarded by the version the caller read under lock. No row means the list is gone
+// or was changed since.
+func (q *Queries) UpdateTodoList(ctx context.Context, arg UpdateTodoListParams) (TodoList, error) {
+	row := q.db.QueryRow(ctx, updateTodoList,
 		arg.Name,
 		arg.Description,
 		arg.CreatedByUserID,
+		arg.ID,
+		arg.Version,
 	)
 	var i TodoList
 	err := row.Scan(
@@ -143,6 +200,7 @@ func (q *Queries) UpsertTodoList(ctx context.Context, arg UpsertTodoListParams) 
 		&i.CreatedByUserID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Version,
 	)
 	return i, err
 }

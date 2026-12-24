@@ -101,7 +101,7 @@ func (s *Service) Create(
 	}
 	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[Todo], error) {
 		return idempotency.Run(ctx, s.idem, tx, idem, func() (Todo, error) {
-			saved, err := s.repo.Upsert(ctx, tx, in.toSave(listID, userID))
+			saved, err := s.repo.Insert(ctx, tx, in.toSave(listID, userID))
 			if err != nil {
 				return Todo{}, err
 			}
@@ -114,7 +114,13 @@ func (s *Service) Create(
 }
 
 // Update renames a todo and sets its completion. Requires can_write.
-func (s *Service) Update(ctx context.Context, userID string, listID uuid.UUID, in ForUpdate) (Todo, error) {
+//
+// It reads the todo under lock, applies the update in the domain (which keeps an existing completion time), and
+// writes it guarded by the version read. With a precondition (the request's If-Match), the version read must meet
+// it, or nothing is written and it's domain.ErrPreconditionFailed.
+func (s *Service) Update(
+	ctx context.Context, userID string, listID uuid.UUID, in ForUpdate, precondition *domain.VersionPrecondition,
+) (Todo, error) {
 	if err := in.Validate(); err != nil {
 		return Todo{}, err
 	}
@@ -128,20 +134,39 @@ func (s *Service) Update(ctx context.Context, userID string, listID uuid.UUID, i
 		if err != nil {
 			return Todo{}, repository.ReplaceNotFound(err, notFound)
 		}
-		return s.repo.Upsert(ctx, tx, current.toSave().apply(in, s.now().UTC()))
+		if err := precondition.Check(current.Version); err != nil {
+			return Todo{}, err
+		}
+		return s.repo.Update(ctx, tx, current.toSave().apply(in, s.now().UTC()), current.Version)
 	})
 }
 
 // Delete deletes a todo, and enqueues a job in the same transaction that deletes its tuples after commit.
 // Requires can_delete.
-func (s *Service) Delete(ctx context.Context, userID string, listID, id uuid.UUID) error {
+//
+// With a precondition (the request's If-Match), the todo is read under lock first and its version must meet it, or
+// nothing is deleted and it's domain.ErrPreconditionFailed.
+func (s *Service) Delete(
+	ctx context.Context, userID string, listID, id uuid.UUID, precondition *domain.VersionPrecondition,
+) error {
 	notFound := &NotFoundError{ID: id}
 	err := s.authz.Check(ctx, userID, authorization.CanDelete, authorization.Todo{ID: id, ListID: listID})
 	if err != nil {
 		return authorization.ReplaceNotFound(err, notFound)
 	}
 	_, err = database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
-		if err := s.repo.Delete(ctx, tx, listID, id); err != nil {
+		var version *int64
+		if precondition != nil {
+			current, err := s.repo.Get(ctx, tx, listID, id, true)
+			if err != nil {
+				return struct{}{}, repository.ReplaceNotFound(err, notFound)
+			}
+			if err := precondition.Check(current.Version); err != nil {
+				return struct{}{}, err
+			}
+			version = &current.Version
+		}
+		if err := s.repo.Delete(ctx, tx, listID, id, version); err != nil {
 			return struct{}{}, repository.ReplaceNotFound(err, notFound)
 		}
 		resource := authorization.Todo{ID: id, ListID: listID}
