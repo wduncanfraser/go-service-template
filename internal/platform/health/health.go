@@ -1,4 +1,4 @@
-// Package health serves the /health readiness endpoint.
+// Package health serves the /health/live and /health/ready endpoints.
 package health
 
 import (
@@ -18,9 +18,15 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// Handler reports healthy (200) only if Postgres, Redis and OpenFGA all answer, else 503.
+// LiveHandler is the liveness endpoint: 200 whenever the process answers HTTP. It checks no dependency, so an
+// outage takes the service out of rotation (ReadyHandler) instead of getting it restarted.
+func LiveHandler() http.Handler {
+	return health.NewHandler(health.NewChecker())
+}
+
+// ReadyHandler is the readiness endpoint: 200 only if Postgres, Redis and OpenFGA all answer, else 503.
 // Results are cached for a second so a scrape storm can't hammer the dependencies.
-func Handler(pool *pgxpool.Pool, rdb *redis.Client, openfga Pinger) http.Handler {
+func ReadyHandler(pool *pgxpool.Pool, rdb *redis.Client, openfga Pinger) http.Handler {
 	checker := health.NewChecker(
 		health.WithCacheDuration(time.Second),
 		health.WithTimeout(checkTimeout),

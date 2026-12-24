@@ -58,9 +58,9 @@ func WithDiscordEndpoints(endpoints authn.DiscordEndpoints) Option {
 }
 
 // New builds the service and assembles the HTTP handler. It doesn't wait for Postgres, Redis or
-// OpenFGA: each is connected on first use, and /health reports the service unready until all three
-// answer. tel is passed in so tests can supply in-memory
-// providers; production builds it with telemetry.New.
+// OpenFGA: each is connected on first use, and /health/ready reports the service unready until all
+// three answer. tel is passed in so tests can supply in-memory providers; production builds it with
+// telemetry.New.
 func New(
 	ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger, opts ...Option,
 ) (*App, error) {

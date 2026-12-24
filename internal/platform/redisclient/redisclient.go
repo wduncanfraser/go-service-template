@@ -12,7 +12,7 @@ import (
 )
 
 // New builds and instruments the client. It connects on first use, not here, so the service
-// starts while Redis is down; /health reports it unready until Redis answers.
+// starts while Redis is down; /health/ready reports it unready until Redis answers.
 func New(cfg config.Redis, tel *telemetry.Telemetry) (*redis.Client, error) {
 	client := redis.NewClient(&redis.Options{
 		Addr:     cfg.Addr(),

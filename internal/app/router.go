@@ -94,7 +94,8 @@ func newRouter(d routerDeps) (http.Handler, error) {
 		d.authenticator.RequireSession(limitBody(validator(
 			idempotency.FingerprintRequests(otelhttp.RouteMiddleware(apiMux))))))
 	d.authenticator.RegisterRoutes(mux)
-	mux.Handle("GET /health", health.Handler(d.pool, d.redis, d.openfga))
+	mux.Handle("GET /health/live", health.LiveHandler())
+	mux.Handle("GET /health/ready", health.ReadyHandler(d.pool, d.redis, d.openfga))
 	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
 	mux.HandleFunc("GET /swagger", swaggerUI)
 	mux.HandleFunc("GET /swagger/todo.yaml", swaggerSpec)

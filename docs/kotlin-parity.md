@@ -45,7 +45,8 @@ Shared at runtime, not as files:
   different request, and expiry after `IDEMPOTENCY_TTL` (`24h`). A replay sends the stored body as stored, so a key
   first used on Kotlin replays Kotlin's encoding of the body, whose member order can differ.
 - **Redis session layout:** `session:<id>` and the `user:<userId>:sessions` sorted set.
-- **Database pool:** fixed size, with `DATABASE_POOLSIZE` connections as both minimum and maximum.
+- **Database pool:** fixed size, with `DATABASE_POOLSIZE` connections as both minimum and maximum, and
+  `statement_timeout` set to `DATABASE_STATEMENTTIMEOUT` (`30s`) on every connection.
 - **Request ids:** a generated `X-Request-Id` is 32 hex characters.
 - **Session cookie:** both sign `<id>/<hex HMAC-SHA256>` with the same default key. Kotlin percent-encodes the `/` as
   `%2F` and accepts either form; Go sends and accepts only the plain `/`. A Go session works in Kotlin, but not the
@@ -64,8 +65,8 @@ Behaviors that intentionally match:
 - CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials, refuses a wildcard
   at startup, and serves any other origin without CORS headers;
 - the service won't start without the OAuth client id and secret, but starts while Postgres, Redis or OpenFGA is
-  down (the OpenFGA store and model are resolved on first use, and kept), and `/health` reports unready until all
-  three answer;
+  down (the OpenFGA store and model are resolved on first use, and kept), and `/health/ready` reports unready until
+  all three answer, while `/health/live` answers 200;
 - a path id that isn't a hyphenated UUID (any case) returns 404;
 - a body that isn't JSON is a 415 Problem, and one over `SERVER_MAX_BODY_BYTES` (1 MiB by default) a 413 Problem,
   with or without a Content-Length. The 413's `title` is the framework's status text: `Request Entity Too Large`
@@ -85,6 +86,13 @@ Behaviors that intentionally match:
 - a failed OAuth callback (bad `state`, no `code`, a code Discord rejects) returns a 401 Problem Details, and a
   Discord outage or server error a 502;
 - `GET /sessions` returns `{userId, expiration}` per session, never tokens.
+
+Differences away from the edge:
+
+- **No `DATABASE_ACQUIRETIMEOUT`.** Kotlin bounds the wait for a pool connection with that setting (`5s`); Go has
+  none, because pgxpool leaves the wait to the caller's context. A request's context is cancelled when the client
+  goes away, each job run has its kind's timeout, and `statement_timeout` makes a stalled query give its connection
+  back, so a wait doesn't last forever. Kotlin fails a request in 5 s where Go may wait until a connection frees.
 
 When a planned change lands in every template, remove its row from the table.
 
