@@ -123,7 +123,7 @@ func TestPageParams(t *testing.T) {
 
 func TestETag(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, `"3"`, *api.ETag(3))
+	assert.Equal(t, `"3"`, api.ETag(3))
 }
 
 func TestParseIfMatch(t *testing.T) {
