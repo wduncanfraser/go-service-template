@@ -47,16 +47,25 @@ type Cors struct {
 // Authentication configures sessions and the OAuth provider.
 type Authentication struct {
 	SessionCookieName string `env:"SESSIONCOOKIENAME" envDefault:"example-cookie-id"`
-	// SessionSigningKey is a hex-encoded HMAC key used to sign session cookies.
-	SessionSigningKey string `env:"SESSIONSIGNINGKEY" envDefault:"6819b57a326945c1968f45236589"`
+	// SessionSigningKey is the hex-encoded HMAC-SHA256 key that signs session cookies. Required, and at least
+	// MinSigningKeyBytes long.
+	SessionSigningKey string `env:"SESSIONSIGNINGKEY,notEmpty"`
 	OAuth             OAuth  `envPrefix:"OAUTH_"`
 }
+
+// MinSigningKeyBytes is the shortest session signing key accepted: HMAC-SHA256's output length (RFC 2104).
+const MinSigningKeyBytes = 32
+
+// errSigningKey is the error for a signing key that isn't hex or is too short. It never includes the key.
+var errSigningKey = fmt.Errorf(
+	"AUTHENTICATION_SESSIONSIGNINGKEY must be at least %d bytes of hex (%d characters); generate one with "+
+		"openssl rand -hex %d", MinSigningKeyBytes, 2*MinSigningKeyBytes, MinSigningKeyBytes)
 
 // SigningKey decodes SessionSigningKey.
 func (a Authentication) SigningKey() ([]byte, error) {
 	key, err := hex.DecodeString(a.SessionSigningKey)
-	if err != nil {
-		return nil, fmt.Errorf("AUTHENTICATION_SESSIONSIGNINGKEY must be hex: %w", err)
+	if err != nil || len(key) < MinSigningKeyBytes {
+		return nil, errSigningKey
 	}
 	return key, nil
 }
@@ -140,6 +149,9 @@ func Load() (Config, error) {
 	}
 	if cfg.Idempotency.TTL <= 0 {
 		return Config{}, fmt.Errorf("IDEMPOTENCY_TTL must be positive, got %s", cfg.Idempotency.TTL)
+	}
+	if _, err := cfg.Authentication.SigningKey(); err != nil {
+		return Config{}, err
 	}
 	for _, host := range cfg.Cors.AllowedHosts {
 		if strings.Contains(host, "*") {
