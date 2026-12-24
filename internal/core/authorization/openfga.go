@@ -36,7 +36,7 @@ type OpenFGAService struct {
 	client  *fgaclient.OpenFgaClient
 	cfg     config.OpenFGA
 	resolve sync.Mutex
-	modelID atomic.Pointer[string]
+	pinned  atomic.Pointer[pinnedModel]
 	tracer  trace.Tracer
 	logger  *slog.Logger
 }
@@ -68,16 +68,32 @@ func (s *OpenFGAService) Ping(ctx context.Context) error {
 	return nil
 }
 
+// pinnedModel is the pinned authorization model's id, and the childLinks it declares, keyed by the type they point
+// at.
+type pinnedModel struct {
+	id         string
+	childLinks map[string][]childLink
+}
+
 // model returns the pinned authorization model id, resolving the store and model on first use. Every
 // call that addresses the store goes through it, since resolving is what sets the client's store.
 func (s *OpenFGAService) model(ctx context.Context) (*string, error) {
-	if id := s.modelID.Load(); id != nil {
-		return id, nil
+	pinned, err := s.pinnedModel(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &pinned.id, nil
+}
+
+// pinnedModel returns the pinned model, resolving the store and model on first use.
+func (s *OpenFGAService) pinnedModel(ctx context.Context) (*pinnedModel, error) {
+	if pinned := s.pinned.Load(); pinned != nil {
+		return pinned, nil
 	}
 	s.resolve.Lock()
 	defer s.resolve.Unlock()
-	if id := s.modelID.Load(); id != nil {
-		return id, nil
+	if pinned := s.pinned.Load(); pinned != nil {
+		return pinned, nil
 	}
 	storeID := s.cfg.StoreID
 	if storeID == "" {
@@ -97,9 +113,11 @@ func (s *OpenFGAService) model(ctx context.Context) (*string, error) {
 	if model.AuthorizationModel == nil {
 		return nil, fmt.Errorf("openfga store %q has no authorization model; run provisioning", s.cfg.StoreName)
 	}
-	id := model.AuthorizationModel.GetId()
-	s.modelID.Store(&id)
-	return &id, nil
+	pinned := &pinnedModel{
+		id: model.AuthorizationModel.GetId(), childLinks: childLinks(*model.AuthorizationModel),
+	}
+	s.pinned.Store(pinned)
+	return pinned, nil
 }
 
 func findStoreID(ctx context.Context, client *fgaclient.OpenFgaClient, name string) (string, error) {
@@ -293,13 +311,16 @@ func (s *OpenFGAService) DeleteAllTuplesFor(ctx context.Context, t ResourceType,
 }
 
 func (s *OpenFGAService) deleteAllTuplesFor(ctx context.Context, t ResourceType, object string) error {
-	// Resolves the store the reads below are addressed to.
-	if _, err := s.model(ctx); err != nil {
+	// Resolves the store the reads below are addressed to, and the model's links.
+	pinned, err := s.pinnedModel(ctx)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrWriteFailed, err)
 	}
-	// Phase 1: structural links pointing AT the resource (its children's parent links). This is the
-	// large, possibly multi-chunk set, and none of it grants anyone access to the resource itself.
-	for _, q := range structuralReadQueries(t, object) {
+	// Phase 1: links pointing AT the resource from other resources (e.g. its todos' parent_list),
+	// derived from the model. This is the large, possibly multi-chunk set, and none of it grants anyone
+	// access to the resource itself.
+	for _, link := range pinned.childLinks[t.ModelName()] {
+		q := readQuery{object: link.objectType + ":", user: link.user(object), relation: link.relation}
 		keys, err := s.readAllKeys(ctx, q)
 		if err != nil {
 			return err
@@ -323,17 +344,6 @@ type readQuery struct {
 	object   string
 	user     string
 	relation string
-}
-
-func structuralReadQueries(t ResourceType, object string) []readQuery {
-	switch t {
-	case TypeTodoList:
-		return []readQuery{{object: "todo:", user: object, relation: RelationParentList}}
-	case TypeTodo:
-		return nil
-	default:
-		panic(fmt.Sprintf("authorization: unhandled resource type %d", t))
-	}
 }
 
 func (s *OpenFGAService) readAllKeys(
