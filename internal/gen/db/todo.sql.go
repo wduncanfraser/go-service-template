@@ -58,7 +58,7 @@ type GetTodoParams struct {
 }
 
 // Static todo queries. The paged/filtered todo list queries are dynamic (squirrel) and live in
-// internal/todo/repository.go instead; see the README's "Static vs dynamic queries" section.
+// internal/todo/repository.go instead; see "SQL: sqlc plus squirrel" in docs/architecture.md.
 //
 // Every single-todo query matches on id AND todo_list_id. That compound match is a security
 // invariant, not a convenience filter: authorization resolves a todo's permissions through its real
