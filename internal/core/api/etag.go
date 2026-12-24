@@ -16,11 +16,9 @@ const (
 	MessagePreconditionFailed = "Resource has changed since it was read; fetch it again and retry"
 )
 
-// ETag is the entity tag (RFC 9110) of a resource at version: the version in double quotes, always strong. It's a
-// pointer because the generated response headers are.
-func ETag(version int64) *string {
-	tag := `"` + strconv.FormatInt(version, 10) + `"`
-	return &tag
+// ETag is the entity tag (RFC 9110) of a resource at version: the version in double quotes, always strong.
+func ETag(version int64) string {
+	return `"` + strconv.FormatInt(version, 10) + `"`
 }
 
 // ParseIfMatch is the precondition an If-Match header states, or nil without one. "*" is domain.AnyVersion.
@@ -63,5 +61,5 @@ func storedETag(body []byte) string {
 	if json.Unmarshal(body, &versioned) != nil || versioned.Version == nil {
 		return ""
 	}
-	return *ETag(*versioned.Version)
+	return ETag(*versioned.Version)
 }
