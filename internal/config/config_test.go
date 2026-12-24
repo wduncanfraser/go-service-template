@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -10,14 +11,16 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/config"
 )
 
-func setOAuth(t *testing.T) {
+// setRequired sets the variables that have no default.
+func setRequired(t *testing.T) {
 	t.Helper()
 	t.Setenv("AUTHENTICATION_OAUTH_CLIENTID", "client")
 	t.Setenv("AUTHENTICATION_OAUTH_CLIENTSECRET", "secret")
+	t.Setenv("AUTHENTICATION_SESSIONSIGNINGKEY", strings.Repeat("01", config.MinSigningKeyBytes))
 }
 
 func TestLoadDefaults(t *testing.T) {
-	setOAuth(t)
+	setRequired(t)
 	cfg, err := config.Load()
 	require.NoError(t, err)
 	assert.Empty(t, cfg.Cors.AllowedHosts, "no cross-origin browser access unless configured")
@@ -27,7 +30,7 @@ func TestLoadDefaults(t *testing.T) {
 func TestLoadRequiresOAuthCredentials(t *testing.T) {
 	for _, unset := range []string{"AUTHENTICATION_OAUTH_CLIENTID", "AUTHENTICATION_OAUTH_CLIENTSECRET"} {
 		t.Run(unset, func(t *testing.T) {
-			setOAuth(t)
+			setRequired(t)
 			t.Setenv(unset, "")
 			_, err := config.Load()
 			require.Error(t, err)
@@ -36,10 +39,34 @@ func TestLoadRequiresOAuthCredentials(t *testing.T) {
 	}
 }
 
+func TestLoadRequiresASigningKeyOf32Bytes(t *testing.T) {
+	setRequired(t)
+	_, err := config.Load()
+	require.NoError(t, err, "a 32-byte key is accepted")
+
+	for name, key := range map[string]string{
+		"unset":     "",
+		"too short": "6819b57a326945c1968f45236589",
+		"not hex":   strings.Repeat("g", 64),
+		"odd":       strings.Repeat("a", 65),
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("AUTHENTICATION_SESSIONSIGNINGKEY", key)
+			_, err := config.Load()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "AUTHENTICATION_SESSIONSIGNINGKEY")
+			if key != "" {
+				assert.NotContains(t, err.Error(), key, "the key is never echoed")
+			}
+		})
+	}
+}
+
 func TestLoadRefusesWildcardOrigins(t *testing.T) {
 	for _, hosts := range []string{"*", "localhost:5173,*.example.com"} {
 		t.Run(hosts, func(t *testing.T) {
-			setOAuth(t)
+			setRequired(t)
 			t.Setenv("CORS_ALLOWEDHOSTS", hosts)
 			_, err := config.Load()
 			require.Error(t, err)
@@ -49,7 +76,7 @@ func TestLoadRefusesWildcardOrigins(t *testing.T) {
 }
 
 func TestLoadJobsDefaultsAndDurations(t *testing.T) {
-	setOAuth(t)
+	setRequired(t)
 	cfg, err := config.Load()
 	require.NoError(t, err)
 	assert.Equal(t, config.Jobs{Workers: 2, Retention: 14 * 24 * time.Hour, PollInterval: time.Second}, cfg.Jobs)
@@ -65,7 +92,7 @@ func TestLoadJobsDefaultsAndDurations(t *testing.T) {
 func TestLoadRefusesInvalidJobSettings(t *testing.T) {
 	for name, value := range map[string]string{"JOBS_WORKERS": "-1", "JOBS_RETENTION": "0s", "JOBS_POLL_INTERVAL": "0s"} {
 		t.Run(name, func(t *testing.T) {
-			setOAuth(t)
+			setRequired(t)
 			t.Setenv(name, value)
 			_, err := config.Load()
 			require.Error(t, err)
@@ -75,7 +102,7 @@ func TestLoadRefusesInvalidJobSettings(t *testing.T) {
 }
 
 func TestLoadIdempotencyTTL(t *testing.T) {
-	setOAuth(t)
+	setRequired(t)
 	cfg, err := config.Load()
 	require.NoError(t, err)
 	assert.Equal(t, 24*time.Hour, cfg.Idempotency.TTL)
@@ -92,7 +119,7 @@ func TestLoadIdempotencyTTL(t *testing.T) {
 }
 
 func TestLoadDatabaseStatementTimeout(t *testing.T) {
-	setOAuth(t)
+	setRequired(t)
 	cfg, err := config.Load()
 	require.NoError(t, err)
 	assert.Equal(t, 30*time.Second, cfg.Database.StatementTimeout)
