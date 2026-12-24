@@ -120,3 +120,37 @@ func TestPageParams(t *testing.T) {
 		assert.Error(t, err, bad)
 	}
 }
+
+func TestETag(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, `"3"`, *api.ETag(3))
+}
+
+func TestParseIfMatch(t *testing.T) {
+	t.Parallel()
+	header := func(s string) *string { return &s }
+	cases := []struct {
+		name   string
+		header *string
+		met    []int64
+		unmet  []int64
+	}{
+		{"no header is no precondition", nil, []int64{1, 42}, nil},
+		{"* is any version", header("*"), []int64{1, 42}, nil},
+		{"a list of tags, whatever the spacing", header(` "1" ,"3",  "7"`), []int64{1, 3, 7}, []int64{2}},
+		{"comparison is strong, so a weak tag never matches", header(`W/"3", "4"`), []int64{4}, []int64{3}},
+		{"a tag that isn't a version never matches", header(`"abc"`), nil, []int64{1}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			precondition := api.ParseIfMatch(c.header)
+			for _, version := range c.met {
+				assert.NoError(t, precondition.Check(version), "version %d", version)
+			}
+			for _, version := range c.unmet {
+				assert.Error(t, precondition.Check(version), "version %d", version)
+			}
+		})
+	}
+}

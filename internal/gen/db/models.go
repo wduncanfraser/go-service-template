@@ -71,6 +71,8 @@ type Todo struct {
 	CreatedByUserID string `db:"created_by_user_id"`
 	// The id of the todo list this item belongs to.
 	TodoListID uuid.UUID `db:"todo_list_id"`
+	// Incremented by every update; the API's ETag, for optimistic concurrency.
+	Version int64 `db:"version"`
 }
 
 // A named collection of todo items belonging to a user.
@@ -87,4 +89,6 @@ type TodoList struct {
 	CreatedAt time.Time `db:"created_at"`
 	// The date / time that this record was last updated.
 	UpdatedAt time.Time `db:"updated_at"`
+	// Incremented by every update; the API's ETag, for optimistic concurrency.
+	Version int64 `db:"version"`
 }

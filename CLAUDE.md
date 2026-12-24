@@ -62,6 +62,8 @@ constructed in `internal/app/app.go`.
   - It maps contract types to domain types.
   - Path ids are parsed with `api.ParseID`; anything but a hyphenated UUID returns 404.
   - It returns `mapError(err)`, which converts service errors into `*api.Error`.
+  - Single-resource reads, updates and creates set the generated `ETag` response header with `api.ETag(version)`; a
+    stored idempotent response sets it from its body's `version` (`api.StoredResponse`).
   - Handlers are composed into one server by embedding in `internal/app/router.go` (`apiServer`). Add new feature
     handlers there.
 - **`service.go`**: business logic.
@@ -73,7 +75,12 @@ constructed in `internal/app/app.go`.
   - Tuple writes (`authz.WriteTuples`) go **inside** the transaction, so a failure rolls back the DB change. Deletes
     go the other way: enqueue an `authorization.DeleteTuplesKind` job (`jobs.Enqueue(ctx, tx, ...)`) in the
     transaction, and it deletes the tuples after commit.
-  - Updates do `Get(..., forUpdate=true)` after `repository.SetLocalLockTimeout`.
+  - Updates do `Get(..., forUpdate=true)` after `repository.SetLocalLockTimeout`, then
+    `precondition.Check(current.Version)` (a `*domain.VersionPrecondition` the handler parsed from `If-Match` with
+    `api.ParseIfMatch`; nil is none), then apply the change through the domain (business rules stay in the domain, not
+    in SQL), then the repository's version-guarded `Update`. An unmet precondition is `domain.ErrPreconditionFailed`,
+    which `mapError` turns into a 412 (`api.PreconditionFailed`). A delete with `If-Match` reads under lock and checks
+    the same way, then deletes `AtVersion`.
   - Paged listings (count + page) run in `database.InReadSnapshot`, not `InTx`: under READ COMMITTED each
     statement gets its own snapshot.
 - **`repository.go`**: takes `db.DBTX` (pool or tx) per call.
@@ -83,6 +90,10 @@ constructed in `internal/app/app.go`.
   - Share one `sq.Sqlizer` between the count and page queries.
   - Wrap every DB error with `repository.Wrap`.
   - Use `repository.ExpectOne` for `:execrows` results.
+  - Writes are explicit: `Insert` for a create (an existing id is a constraint violation, never an overwrite) and
+    `Update` for an update; there's no upsert. Both write every field of `forSave`: which fields may change is a domain
+    rule, so `Update` adds only `version = version + 1` and its guard, `WHERE version = @version`. No row from the
+    guarded update is unexpected (a 500).
 - **`domain.go` / `validation.go`**: domain types, apply/update rules, and `validation.Validator` rules. Shared rules
   such as `validation.ItemName()` live in `internal/core/validation`.
 

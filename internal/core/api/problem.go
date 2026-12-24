@@ -132,8 +132,9 @@ func IdempotencyKeyReused(cause error) *Error {
 	}
 }
 
-// StoredResponse is a response an idempotency key stored: the first response to a create, sent again byte for byte.
-// It's the response object of every idempotent create.
+// StoredResponse is a response an idempotency key stored: the first response to a create, sent again byte for byte,
+// with the ETag of its body's version. It's the response object of every idempotent create. A replayed ETag may be
+// stale by now; a change that sends it gets a 412.
 type StoredResponse idempotency.Response
 
 // VisitCreateTodoListResponse implements genapi.CreateTodoListResponseObject.
@@ -144,6 +145,9 @@ func (s StoredResponse) VisitCreateTodoInListResponse(w http.ResponseWriter) err
 
 func (s StoredResponse) write(w http.ResponseWriter) error {
 	w.Header().Set("Content-Type", "application/json")
+	if etag := storedETag(s.Body); etag != "" {
+		w.Header().Set("ETag", etag)
+	}
 	w.WriteHeader(s.Status)
 	if _, err := w.Write(s.Body); err != nil {
 		return fmt.Errorf("write stored response: %w", err)

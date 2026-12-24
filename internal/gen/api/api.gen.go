@@ -144,7 +144,7 @@ type TodoListName = string
 
 // TodoListResponse A todo list.
 //
-// Example: {"createdAt":"2019-08-24T14:15:22Z","createdBy":"123456789012345678","description":"Weekly grocery shopping items","id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","name":"Shopping","updatedAt":"2020-01-13T09:25:56Z"}
+// Example: {"createdAt":"2019-08-24T14:15:22Z","createdBy":"123456789012345678","description":"Weekly grocery shopping items","id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","name":"Shopping","updatedAt":"2020-01-13T09:25:56Z","version":3}
 type TodoListResponse struct {
 	// CreatedAt Date and time which is set automatically when the resource is created.
 	//
@@ -173,6 +173,11 @@ type TodoListResponse struct {
 	//
 	// Example: 2020-01-13T09:25:56Z
 	UpdatedAt UpdatedAt `json:"updatedAt"`
+
+	// Version The resource's version: 1 when created, and one higher after each update. Its `ETag` is this number in double quotes, so a client can send `If-Match` for an item from a listing without reading it first.
+	//
+	// Example: 3
+	Version Version `json:"version"`
 }
 
 // TodoName The name of the Todo.
@@ -182,7 +187,7 @@ type TodoName = string
 
 // TodoResponse A todo item.
 //
-// Example: {"completed":true,"completedAt":"2020-01-13T09:25:56Z","createdAt":"2019-08-24T14:15:22Z","createdBy":"123456789012345678","id":"e3c205bd-7293-4fe0-9da9-8279a0e54ab1","name":"Cook dinner","todoListId":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","updatedAt":"2020-01-13T09:25:56Z"}
+// Example: {"completed":true,"completedAt":"2020-01-13T09:25:56Z","createdAt":"2019-08-24T14:15:22Z","createdBy":"123456789012345678","id":"e3c205bd-7293-4fe0-9da9-8279a0e54ab1","name":"Cook dinner","todoListId":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","updatedAt":"2020-01-13T09:25:56Z","version":3}
 type TodoResponse struct {
 	// Completed Is the Todo completed.
 	Completed bool `json:"completed"`
@@ -217,6 +222,11 @@ type TodoResponse struct {
 	//
 	// Example: 2020-01-13T09:25:56Z
 	UpdatedAt UpdatedAt `json:"updatedAt"`
+
+	// Version The resource's version: 1 when created, and one higher after each update. Its `ETag` is this number in double quotes, so a client can send `If-Match` for an item from a listing without reading it first.
+	//
+	// Example: 3
+	Version Version `json:"version"`
 }
 
 // UpdateTodoListRequest defines model for UpdateTodoListRequest.
@@ -248,8 +258,16 @@ type UpdateTodoRequest struct {
 // Example: 2020-01-13T09:25:56Z
 type UpdatedAt = time.Time
 
+// Version The resource's version: 1 when created, and one higher after each update. Its `ETag` is this number in double quotes, so a client can send `If-Match` for an item from a listing without reading it first.
+//
+// Example: 3
+type Version = int64
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
+
+// IfMatch defines model for IfMatch.
+type IfMatch = string
 
 // PageNumber defines model for PageNumber.
 type PageNumber = int
@@ -282,6 +300,9 @@ type ListTodosResponse struct {
 // NotFound RFC 9457 compliant error response
 type NotFound = ProblemDetails
 
+// PreconditionFailed RFC 9457 compliant error response
+type PreconditionFailed = ProblemDetails
+
 // Unauthorized RFC 9457 compliant error response
 type Unauthorized = ProblemDetails
 
@@ -306,6 +327,18 @@ type CreateTodoListParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// DeleteTodoListParams defines parameters for DeleteTodoList.
+type DeleteTodoListParams struct {
+	// IfMatch Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// UpdateTodoListParams defines parameters for UpdateTodoList.
+type UpdateTodoListParams struct {
+	// IfMatch Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
 // ListTodosInListParams defines parameters for ListTodosInList.
 type ListTodosInListParams struct {
 	// PageSize The number of items to return in a single request.
@@ -322,6 +355,18 @@ type ListTodosInListParams struct {
 type CreateTodoInListParams struct {
 	// IdempotencyKey Makes the create safe to retry. The first request with a key creates the resource; a retry with the same key and the same body (byte for byte) gets the first response again and creates nothing. Reusing a key with a different body, or on another endpoint, is a 422 with the `IDEMPOTENCY_KEY_REUSED` code. Keys are scoped to the user and remembered for 24 hours by default. A request that fails isn't remembered, so it can be retried with the same key.
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// DeleteTodoInListParams defines parameters for DeleteTodoInList.
+type DeleteTodoInListParams struct {
+	// IfMatch Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// UpdateTodoInListParams defines parameters for UpdateTodoInList.
+type UpdateTodoInListParams struct {
+	// IfMatch Makes the change conditional on the resource's version (RFC 9110). Send the `ETag` from the response the client last read, or `*` to require only that the resource exists. Comparison is strong, so a weak tag (`W/"3"`) never matches. If no listed tag matches the current version, nothing changes and the response is a 412. Without the header, the change applies whatever the version.
+	IfMatch *IfMatch `json:"If-Match,omitempty"`
 }
 
 // ListTodosParams defines parameters for ListTodos.
@@ -358,13 +403,13 @@ type ServerInterface interface {
 	CreateTodoList(w http.ResponseWriter, r *http.Request, params CreateTodoListParams)
 	// DeleteTodoList Delete a todo list
 	// (DELETE /todo-lists/{list-id})
-	DeleteTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID)
+	DeleteTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID, params DeleteTodoListParams)
 	// GetTodoList Get a todo list
 	// (GET /todo-lists/{list-id})
 	GetTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID)
 	// UpdateTodoList Update a todo list
 	// (PUT /todo-lists/{list-id})
-	UpdateTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID)
+	UpdateTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID, params UpdateTodoListParams)
 	// ListTodosInList List all todos in a todo list
 	// (GET /todo-lists/{list-id}/todos)
 	ListTodosInList(w http.ResponseWriter, r *http.Request, listID TodoListID, params ListTodosInListParams)
@@ -373,13 +418,13 @@ type ServerInterface interface {
 	CreateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, params CreateTodoInListParams)
 	// DeleteTodoInList Delete a todo in a todo list
 	// (DELETE /todo-lists/{list-id}/todos/{todo-id})
-	DeleteTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID)
+	DeleteTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID, params DeleteTodoInListParams)
 	// GetTodoInList Get a todo in a todo list
 	// (GET /todo-lists/{list-id}/todos/{todo-id})
 	GetTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID)
 	// UpdateTodoInList Update a todo in a todo list
 	// (PUT /todo-lists/{list-id}/todos/{todo-id})
-	UpdateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID)
+	UpdateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID, params UpdateTodoInListParams)
 	// ListTodos List all todos for the authenticated user
 	// (GET /todos)
 	ListTodos(w http.ResponseWriter, r *http.Request, params ListTodosParams)
@@ -496,8 +541,32 @@ func (siw *ServerInterfaceWrapper) DeleteTodoList(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTodoListParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteTodoList(w, r, listID)
+		siw.Handler.DeleteTodoList(w, r, listID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -548,8 +617,32 @@ func (siw *ServerInterfaceWrapper) UpdateTodoList(w http.ResponseWriter, r *http
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTodoListParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateTodoList(w, r, listID)
+		siw.Handler.UpdateTodoList(w, r, listID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -701,8 +794,32 @@ func (siw *ServerInterfaceWrapper) DeleteTodoInList(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteTodoInListParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteTodoInList(w, r, listID, todoID)
+		siw.Handler.DeleteTodoInList(w, r, listID, todoID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -771,8 +888,32 @@ func (siw *ServerInterfaceWrapper) UpdateTodoInList(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTodoInListParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "If-Match" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("If-Match")]; found {
+		var IfMatch IfMatch
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "If-Match", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "If-Match", valueList[0], &IfMatch, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "If-Match", Err: err})
+			return
+		}
+
+		params.IfMatch = &IfMatch
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UpdateTodoInList(w, r, listID, todoID)
+		siw.Handler.UpdateTodoInList(w, r, listID, todoID, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -994,6 +1135,8 @@ type ListTodosResponseJSONResponse struct {
 
 type NotFoundApplicationProblemPlusJSONResponse ProblemDetails
 
+type PreconditionFailedApplicationProblemPlusJSONResponse ProblemDetails
+
 type UnauthorizedApplicationProblemPlusJSONResponse ProblemDetails
 
 type UnexpectedErrorApplicationProblemPlusJSONResponse ProblemDetails
@@ -1082,15 +1225,31 @@ type CreateTodoListResponseObject interface {
 	VisitCreateTodoListResponse(w http.ResponseWriter) error
 }
 
-type CreateTodoList201JSONResponse TodoListResponse
+type CreateTodoList201ResponseHeaders struct {
+	ETag *string
+}
+
+type CreateTodoList201JSONResponse struct {
+	Body    TodoListResponse
+	Headers CreateTodoList201ResponseHeaders
+}
 
 func (response CreateTodoList201JSONResponse) VisitCreateTodoListResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1163,6 +1322,7 @@ func (response CreateTodoListdefaultApplicationProblemPlusJSONResponse) VisitCre
 
 type DeleteTodoListRequestObject struct {
 	ListID TodoListID `json:"list-id"`
+	Params DeleteTodoListParams
 }
 
 type DeleteTodoListResponseObject interface {
@@ -1225,6 +1385,22 @@ func (response DeleteTodoList404ApplicationProblemPlusJSONResponse) VisitDeleteT
 	return err
 }
 
+type DeleteTodoList412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteTodoList412ApplicationProblemPlusJSONResponse) VisitDeleteTodoListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteTodoListdefaultApplicationProblemPlusJSONResponse struct {
 	Body       ProblemDetails
 	StatusCode int
@@ -1250,15 +1426,31 @@ type GetTodoListResponseObject interface {
 	VisitGetTodoListResponse(w http.ResponseWriter) error
 }
 
-type GetTodoList200JSONResponse TodoListResponse
+type GetTodoList200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetTodoList200JSONResponse struct {
+	Body    TodoListResponse
+	Headers GetTodoList200ResponseHeaders
+}
 
 func (response GetTodoList200JSONResponse) VisitGetTodoListResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1331,6 +1523,7 @@ func (response GetTodoListdefaultApplicationProblemPlusJSONResponse) VisitGetTod
 
 type UpdateTodoListRequestObject struct {
 	ListID TodoListID `json:"list-id"`
+	Params UpdateTodoListParams
 	Body   *UpdateTodoListJSONRequestBody
 }
 
@@ -1338,15 +1531,31 @@ type UpdateTodoListResponseObject interface {
 	VisitUpdateTodoListResponse(w http.ResponseWriter) error
 }
 
-type UpdateTodoList200JSONResponse TodoListResponse
+type UpdateTodoList200ResponseHeaders struct {
+	ETag *string
+}
+
+type UpdateTodoList200JSONResponse struct {
+	Body    TodoListResponse
+	Headers UpdateTodoList200ResponseHeaders
+}
 
 func (response UpdateTodoList200JSONResponse) VisitUpdateTodoListResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1396,6 +1605,22 @@ func (response UpdateTodoList404ApplicationProblemPlusJSONResponse) VisitUpdateT
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTodoList412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateTodoList412ApplicationProblemPlusJSONResponse) VisitUpdateTodoListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1531,15 +1756,31 @@ type CreateTodoInListResponseObject interface {
 	VisitCreateTodoInListResponse(w http.ResponseWriter) error
 }
 
-type CreateTodoInList201JSONResponse TodoResponse
+type CreateTodoInList201ResponseHeaders struct {
+	ETag *string
+}
+
+type CreateTodoInList201JSONResponse struct {
+	Body    TodoResponse
+	Headers CreateTodoInList201ResponseHeaders
+}
 
 func (response CreateTodoInList201JSONResponse) VisitCreateTodoInListResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1629,6 +1870,7 @@ func (response CreateTodoInListdefaultApplicationProblemPlusJSONResponse) VisitC
 type DeleteTodoInListRequestObject struct {
 	ListID TodoListID `json:"list-id"`
 	TodoID TodoID     `json:"todo-id"`
+	Params DeleteTodoInListParams
 }
 
 type DeleteTodoInListResponseObject interface {
@@ -1691,6 +1933,22 @@ func (response DeleteTodoInList404ApplicationProblemPlusJSONResponse) VisitDelet
 	return err
 }
 
+type DeleteTodoInList412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteTodoInList412ApplicationProblemPlusJSONResponse) VisitDeleteTodoInListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteTodoInListdefaultApplicationProblemPlusJSONResponse struct {
 	Body       ProblemDetails
 	StatusCode int
@@ -1717,15 +1975,31 @@ type GetTodoInListResponseObject interface {
 	VisitGetTodoInListResponse(w http.ResponseWriter) error
 }
 
-type GetTodoInList200JSONResponse TodoResponse
+type GetTodoInList200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetTodoInList200JSONResponse struct {
+	Body    TodoResponse
+	Headers GetTodoInList200ResponseHeaders
+}
 
 func (response GetTodoInList200JSONResponse) VisitGetTodoInListResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1799,6 +2073,7 @@ func (response GetTodoInListdefaultApplicationProblemPlusJSONResponse) VisitGetT
 type UpdateTodoInListRequestObject struct {
 	ListID TodoListID `json:"list-id"`
 	TodoID TodoID     `json:"todo-id"`
+	Params UpdateTodoInListParams
 	Body   *UpdateTodoInListJSONRequestBody
 }
 
@@ -1806,15 +2081,31 @@ type UpdateTodoInListResponseObject interface {
 	VisitUpdateTodoInListResponse(w http.ResponseWriter) error
 }
 
-type UpdateTodoInList200JSONResponse TodoResponse
+type UpdateTodoInList200ResponseHeaders struct {
+	ETag *string
+}
+
+type UpdateTodoInList200JSONResponse struct {
+	Body    TodoResponse
+	Headers UpdateTodoInList200ResponseHeaders
+}
 
 func (response UpdateTodoInList200JSONResponse) VisitUpdateTodoInListResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header ETag: %w", err)
+			}
+			w.Header().Set("ETag", v)
+		}
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -1864,6 +2155,22 @@ func (response UpdateTodoInList404ApplicationProblemPlusJSONResponse) VisitUpdat
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTodoInList412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateTodoInList412ApplicationProblemPlusJSONResponse) VisitUpdateTodoInListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PreconditionFailedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -2111,10 +2418,11 @@ func (sh *strictHandler) CreateTodoList(w http.ResponseWriter, r *http.Request, 
 }
 
 // DeleteTodoList operation middleware
-func (sh *strictHandler) DeleteTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID) {
+func (sh *strictHandler) DeleteTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID, params DeleteTodoListParams) {
 	var request DeleteTodoListRequestObject
 
 	request.ListID = listID
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.DeleteTodoList(ctx, request.(DeleteTodoListRequestObject))
@@ -2163,10 +2471,11 @@ func (sh *strictHandler) GetTodoList(w http.ResponseWriter, r *http.Request, lis
 }
 
 // UpdateTodoList operation middleware
-func (sh *strictHandler) UpdateTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID) {
+func (sh *strictHandler) UpdateTodoList(w http.ResponseWriter, r *http.Request, listID TodoListID, params UpdateTodoListParams) {
 	var request UpdateTodoListRequestObject
 
 	request.ListID = listID
+	request.Params = params
 
 	var body UpdateTodoListJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -2257,11 +2566,12 @@ func (sh *strictHandler) CreateTodoInList(w http.ResponseWriter, r *http.Request
 }
 
 // DeleteTodoInList operation middleware
-func (sh *strictHandler) DeleteTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID) {
+func (sh *strictHandler) DeleteTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID, params DeleteTodoInListParams) {
 	var request DeleteTodoInListRequestObject
 
 	request.ListID = listID
 	request.TodoID = todoID
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		return sh.ssi.DeleteTodoInList(ctx, request.(DeleteTodoInListRequestObject))
@@ -2311,11 +2621,12 @@ func (sh *strictHandler) GetTodoInList(w http.ResponseWriter, r *http.Request, l
 }
 
 // UpdateTodoInList operation middleware
-func (sh *strictHandler) UpdateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID) {
+func (sh *strictHandler) UpdateTodoInList(w http.ResponseWriter, r *http.Request, listID TodoListID, todoID TodoID, params UpdateTodoInListParams) {
 	var request UpdateTodoInListRequestObject
 
 	request.ListID = listID
 	request.TodoID = todoID
+	request.Params = params
 
 	var body UpdateTodoInListJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
