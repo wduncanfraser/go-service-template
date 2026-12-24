@@ -321,7 +321,8 @@ All settings come from environment variables:
 | `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB): the largest API request body; a larger one is a 413 |
 | `LOG_LEVEL` | `INFO` |
 | `CORS_ALLOWEDHOSTS` | unset: comma-separated hosts whose `http` and `https` origins may call the API, with credentials. A wildcard is refused at startup |
-| `AUTHENTICATION_SESSIONCOOKIENAME` / `AUTHENTICATION_SESSIONSIGNINGKEY` | `example-cookie-id` / dev key (hex) |
+| `AUTHENTICATION_SESSIONCOOKIENAME` | `example-cookie-id` |
+| `AUTHENTICATION_SESSIONSIGNINGKEY` | required: the hex key that signs session cookies, at least 32 bytes (generate one with `openssl rand -hex 32`); the service won't start without it |
 | `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | Discord app credentials; required, the service won't start without them |
 | `AUTHENTICATION_OAUTH_CALLBACKURL` / `_POSTLOGINREDIRECTURL` | Discord app settings |
 | `DATABASE_URL` / `_USER` / `_PASSWORD` / `_POOLSIZE` | `postgres://localhost:5432/todo?sslmode=disable` / `todo` / `todo` / `10` |
@@ -344,8 +345,8 @@ client: a service called by other services would authenticate them another way, 
 template doesn't include.
 
 Signing in needs a Discord application (Discord Developer Portal → Applications) with
-`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored) and fill in the
-credentials. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
+`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the
+credentials, and set `AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
 `set -a; . ./.env; set +a`.
 
 ## Running Locally
