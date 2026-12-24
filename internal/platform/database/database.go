@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -23,9 +24,12 @@ type DB interface {
 }
 
 // NewPool opens a traced pool. It doesn't wait for the database: connections open in the background and on
-// first use, so the service starts while Postgres is down and /health reports it unready until it answers.
+// first use, so the service starts while Postgres is down and /health/ready reports it unready until it answers.
 //
-// The pool is fixed-size (min = max = PoolSize).
+// The pool is fixed-size (min = max = PoolSize), and every connection has statement_timeout set to
+// StatementTimeout, so a runaway query fails and gives its connection back. There's no acquire timeout: a wait
+// for a connection ends with the caller's context (a request's is cancelled when the client goes away, and each
+// job run has its kind's timeout).
 func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.URL)
 	if err != nil {
@@ -35,6 +39,8 @@ func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry)
 	poolCfg.ConnConfig.Password = cfg.Password
 	poolCfg.MaxConns = cfg.PoolSize
 	poolCfg.MinConns = cfg.PoolSize
+	// Postgres cancels any statement that runs longer, so a runaway query can't hold a connection.
+	poolCfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(cfg.StatementTimeout.Milliseconds(), 10)
 	// Emit a client span per query, parented to the current request span.
 	poolCfg.ConnConfig.Tracer = otelpgx.NewTracer(
 		otelpgx.WithTracerProvider(tel.TracerProvider),

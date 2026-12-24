@@ -76,6 +76,9 @@ type Database struct {
 	User     string `env:"USER" envDefault:"todo"`
 	Password string `env:"PASSWORD" envDefault:"todo"`
 	PoolSize int32  `env:"POOLSIZE" envDefault:"10"`
+	// StatementTimeout is Postgres's statement_timeout on every pooled connection: a backstop against runaway
+	// queries.
+	StatementTimeout time.Duration `env:"STATEMENTTIMEOUT" envDefault:"30s"`
 }
 
 // Redis configures the Redis session store.
@@ -124,6 +127,9 @@ func Load() (Config, error) {
 	}
 	if cfg.Server.MaxBodyBytes <= 0 {
 		return Config{}, fmt.Errorf("SERVER_MAX_BODY_BYTES must be positive, got %d", cfg.Server.MaxBodyBytes)
+	}
+	if cfg.Database.StatementTimeout <= 0 {
+		return Config{}, fmt.Errorf("DATABASE_STATEMENTTIMEOUT must be positive, got %s", cfg.Database.StatementTimeout)
 	}
 	if cfg.Jobs.Workers < 0 {
 		return Config{}, fmt.Errorf("JOBS_WORKERS must be 0 or more, got %d", cfg.Jobs.Workers)

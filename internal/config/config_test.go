@@ -90,3 +90,20 @@ func TestLoadIdempotencyTTL(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "IDEMPOTENCY_TTL")
 }
+
+func TestLoadDatabaseStatementTimeout(t *testing.T) {
+	setOAuth(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.Database.StatementTimeout)
+
+	t.Setenv("DATABASE_STATEMENTTIMEOUT", "2m")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, 2*time.Minute, cfg.Database.StatementTimeout)
+
+	t.Setenv("DATABASE_STATEMENTTIMEOUT", "0s")
+	_, err = config.Load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DATABASE_STATEMENTTIMEOUT")
+}

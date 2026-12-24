@@ -160,9 +160,12 @@ func startInfrastructure(ctx context.Context) error {
 			SessionCookieName: testCookieName,
 			SessionSigningKey: testSigningKey,
 		},
-		Database: config.Database{URL: pgURL, User: "todo", Password: "todo", PoolSize: 5},
-		Redis:    config.Redis{Host: vkHost, Port: vkPort},
-		OpenFGA:  config.OpenFGA{APIURL: fgaURL, StoreName: "todo"},
+		Database: config.Database{
+			URL: pgURL, User: "todo", Password: "todo", PoolSize: 5,
+			StatementTimeout: 30 * time.Second, // the default
+		},
+		Redis:   config.Redis{Host: vkHost, Port: vkPort},
+		OpenFGA: config.OpenFGA{APIURL: fgaURL, StoreName: "todo"},
 		// The default; with none, every key would be expired.
 		Idempotency: config.Idempotency{TTL: 24 * time.Hour},
 		LogLevel:    "ERROR",

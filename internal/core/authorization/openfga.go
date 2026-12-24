@@ -28,7 +28,7 @@ const maxTuplesPerWrite = 100
 // written by WriteTuples/DeleteTuples.
 //
 // The store id and latest authorization model id are resolved on first use rather than at startup, so
-// the service starts while OpenFGA is down or not yet provisioned; /health reports it unready until
+// the service starts while OpenFGA is down or not yet provisioned; /health/ready reports it unready until
 // they resolve (see Ping). A failed resolution fails that call and is retried by the next one. Once
 // resolved they're kept, so requests never re-resolve them: a new model version takes effect at the
 // next start.

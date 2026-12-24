@@ -223,15 +223,21 @@ func TestRequestTracing(t *testing.T) {
 }
 
 func TestHealthAndMetrics(t *testing.T) {
-	resp, err := http.Get(env.server.URL + "/health")
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	for path, want := range map[string]int{
+		"/health/live":  http.StatusOK,
+		"/health/ready": http.StatusOK,
+		"/health":       http.StatusNotFound, // probes use /health/live and /health/ready
+	} {
+		resp, err := http.Get(env.server.URL + path)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, want, resp.StatusCode, path)
+	}
 
 	// Make one API call so HTTP server metrics exist.
 	newClient(t, defaultTestUser).do(http.MethodGet, "/todos", nil, nil)
 
-	resp, err = http.Get(env.server.URL + "/metrics")
+	resp, err := http.Get(env.server.URL + "/metrics")
 	require.NoError(t, err)
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
@@ -256,7 +262,12 @@ func TestStartsWhileDependenciesAreDown(t *testing.T) {
 
 	server := httptest.NewServer(a.Handler)
 	t.Cleanup(server.Close)
-	resp, err := http.Get(server.URL + "/health")
+	resp, err := http.Get(server.URL + "/health/live")
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "live: an outage doesn't get the service restarted")
+
+	resp, err = http.Get(server.URL + "/health/ready")
 	require.NoError(t, err)
 	var report struct {
 		Details map[string]struct {
@@ -296,7 +307,7 @@ func TestCORS(t *testing.T) {
 		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 		assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 
-		req, err := http.NewRequest(http.MethodGet, env.server.URL+"/health", nil)
+		req, err := http.NewRequest(http.MethodGet, env.server.URL+"/health/live", nil)
 		require.NoError(t, err)
 		req.Header.Set("Origin", "https://evil.example")
 		resp, err = http.DefaultClient.Do(req)
