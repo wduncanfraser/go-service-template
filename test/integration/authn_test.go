@@ -182,9 +182,9 @@ func TestSessionsListsTheUsersSessionsWithoutTokens(t *testing.T) {
 
 func TestLogoutEndsTheSession(t *testing.T) {
 	c := newClient(t, defaultTestUser)
-	resp := c.get("/logout")
-	require.Equal(t, http.StatusFound, resp.StatusCode)
-	assert.Equal(t, "/login", resp.Header.Get("Location"))
+	resp := c.send(http.MethodPost, "/logout")
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Empty(t, resp.Header.Get("Location"))
 	var cleared *http.Cookie
 	for _, cookie := range resp.Cookies() {
 		if cookie.Name == testCookieName {
@@ -196,4 +196,20 @@ func TestLogoutEndsTheSession(t *testing.T) {
 
 	after := c.do(http.MethodGet, "/todo-lists", nil, nil)
 	assert.Equal(t, http.StatusUnauthorized, after.StatusCode, "the stored session is gone")
+}
+
+func TestLogoutWithoutASessionSucceeds(t *testing.T) {
+	resp := anonymousClient(t).send(http.MethodPost, "/logout")
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+}
+
+// A GET can't end the session, so another site can't sign the user out with a link or a top-level navigation.
+func TestGetLogoutDoesNotEndTheSession(t *testing.T) {
+	c := newClient(t, defaultTestUser)
+	resp := c.get("/logout")
+	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+	assert.Equal(t, http.MethodPost, resp.Header.Get("Allow"))
+
+	after := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusOK, after.StatusCode, "the session is still there")
 }

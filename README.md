@@ -37,7 +37,7 @@ api/                   bundled OpenAPI spec (embedded for /swagger and request v
 internal/
   app/                 wiring (app.go) and the HTTP router + middleware chain (router.go)
   config/              env-var config
-  authn/               sessions (Redis), signed cookies, Discord OAuth, /login /callback /logout /sessions
+  authn/               sessions (Redis), signed cookies, Discord OAuth, /login /callback /sessions, POST /logout
   core/                shared building blocks
     api/               RFC 9457 Problem Details errors + writer, pagination params, id parsing
     authorization/     AuthorizationService interface + OpenFGA implementation
@@ -344,10 +344,10 @@ and other services don't send `Origin` at all. Leave it unset for a service no b
 client: a service called by other services would authenticate them another way, such as bearer tokens or mTLS, which the
 template doesn't include.
 
-Signing in needs a Discord application (Discord Developer Portal → Applications) with
-`http://localhost:8080/callback` as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the
-credentials, and set `AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without `.env`; a local run doesn't read it, so export it first:
-`set -a; . ./.env; set +a`.
+Signing in needs a Discord application (Discord Developer Portal → Applications) with `http://localhost:8080/callback`
+as a redirect URL. Copy `.env.example` to `.env` (git-ignored), fill in the credentials, and set
+`AUTHENTICATION_SESSIONSIGNINGKEY` to a new key from `openssl rand -hex 32`. Compose won't start the service without
+`.env`; a local run doesn't read it, so export it first: `set -a; . ./.env; set +a`.
 
 ## Running Locally
 
@@ -535,3 +535,6 @@ A few behaviors are deliberate and worth knowing before you build on the templat
   Redis with the session and refreshed automatically when it nears expiry.
 - **Login is CSRF-protected.** The OAuth `state` is bound to the browser with a short-lived cookie and checked on
   `/callback`.
+- **Logout is a POST.** `POST /logout` deletes the session and its cookie and answers 204, with or without a session.
+  It's a POST so another site can't sign a user out: `SameSite=Lax` sends the cookie on a cross-site GET navigation, not
+  on a POST. A frontend calls it with `fetch` and then routes the user itself.
