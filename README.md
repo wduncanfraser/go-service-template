@@ -257,9 +257,17 @@ response (`api.StoredResponse`) when there is one.
   logical `openfga.*` spans. Providers are passed explicitly, not set as OTel globals, which keeps tests isolated.
 - **Metrics.** OTel metrics plus the Go runtime and process collectors, served in Prometheus format at `/metrics`.
   This includes `http_server_request_duration_seconds`, `pgxpool_*` and Redis pool metrics.
-- **Health.** `/health` pings Postgres and Redis, and asks OpenFGA for the store's model. Results are cached for 1s.
-  The service starts while any of them is down: each is connected on first use (the OpenFGA store and model are
-  resolved then, and kept), and `/health` reports unready until all three answer.
+- **Health.** `/health/ready` pings Postgres and Redis, and asks OpenFGA for the store's model. Results are cached
+  for 1s. The service starts while any of them is down: each is connected on first use (the OpenFGA store and model
+  are resolved then, and kept), and `/health/ready` reports unready until all three answer. `/health/live` checks no
+  dependency: it answers 200 while the process serves HTTP.
+- **Kubernetes probes.** Point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a `startupProbe`, if
+  you use one) at `/health/ready`. A Postgres, Redis or OpenFGA outage then takes replicas out of the load balancer
+  instead of restarting them, which wouldn't bring the dependency back. Queries are bounded too
+  (`DATABASE_STATEMENTTIMEOUT` in [Configuration](#configuration)), so a stalled one fails and gives its connection
+  back, and a wait for a connection ends with the request: when the client goes away, or a job run's timeout passes. A
+  statement that's long by design, such as a backfill run as a job, raises its own limit inside its transaction
+  (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
 - **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
   carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed (1–128 of
   `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is
@@ -289,6 +297,7 @@ All settings come from environment variables:
 | `AUTHENTICATION_OAUTH_CLIENTID` / `_CLIENTSECRET` | Discord app credentials; required, the service won't start without them |
 | `AUTHENTICATION_OAUTH_CALLBACKURL` / `_POSTLOGINREDIRECTURL` | Discord app settings |
 | `DATABASE_URL` / `_USER` / `_PASSWORD` / `_POOLSIZE` | `postgres://localhost:5432/todo?sslmode=disable` / `todo` / `todo` / `10` |
+| `DATABASE_STATEMENTTIMEOUT` | `30s`: Postgres `statement_timeout` on every pooled connection; a statement that runs longer is cancelled and the call fails (a request gets a 500, and the cause is logged) |
 | `REDIS_HOST` / `_PORT` / `_PASSWORD` | `localhost` / `6379` / `valkey` |
 | `OPENFGA_APIURL` / `_STORENAME` / `_STOREID` | `http://localhost:8081` / `todo` / (unset) |
 | `JOBS_WORKERS` | `2` (`0` runs no [background jobs](#background-jobs)) |

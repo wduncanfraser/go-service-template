@@ -67,6 +67,9 @@ constructed in `internal/app/app.go`.
 - **`service.go`**: business logic.
   - Validate input, then `authz.Check`, *before* opening a transaction.
   - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, error) {...})`.
+  - Every pool connection has `statement_timeout` (`DATABASE_STATEMENTTIMEOUT`); a cancelled statement fails the
+    call, so a 500. There's no acquire timeout: a wait for a connection ends with the context (the request's, or the
+    job run's timeout).
   - Tuple writes (`authz.WriteTuples`) go **inside** the transaction, so a failure rolls back the DB change. Deletes
     go the other way: enqueue an `authorization.DeleteTuplesKind` job (`jobs.Enqueue(ctx, tx, ...)`) in the
     transaction, and it deletes the tuples after commit.
@@ -111,7 +114,7 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
    body), then `idempotency.FingerprintRequests` (for a request with an `Idempotency-Key`), then the generated strict
    handler
 
-The authn routes, `/health`, `/metrics` and `/swagger` are mounted outside `/api/v1`.
+The authn routes, `/health/live`, `/health/ready`, `/metrics` and `/swagger` are mounted outside `/api/v1`.
 
 ### Authorization (OpenFGA / ReBAC)
 
