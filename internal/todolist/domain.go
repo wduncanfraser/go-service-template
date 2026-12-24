@@ -16,6 +16,7 @@ type TodoList struct {
 	CreatedByUserID string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	Version         int64
 }
 
 // ForCreate is the input for creating a list.

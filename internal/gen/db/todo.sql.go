@@ -29,9 +29,27 @@ func (q *Queries) DeleteTodo(ctx context.Context, arg DeleteTodoParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const deleteTodoAtVersion = `-- name: DeleteTodoAtVersion :execrows
+DELETE FROM todo WHERE id = $1 AND todo_list_id = $2 AND version = $3
+`
+
+type DeleteTodoAtVersionParams struct {
+	ID         uuid.UUID `db:"id"`
+	TodoListID uuid.UUID `db:"todo_list_id"`
+	Version    int64     `db:"version"`
+}
+
+func (q *Queries) DeleteTodoAtVersion(ctx context.Context, arg DeleteTodoAtVersionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTodoAtVersion, arg.ID, arg.TodoListID, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getTodo = `-- name: GetTodo :one
 
-SELECT id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id FROM todo WHERE id = $1 AND todo_list_id = $2
+SELECT id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id, version FROM todo WHERE id = $1 AND todo_list_id = $2
 `
 
 type GetTodoParams struct {
@@ -57,12 +75,13 @@ func (q *Queries) GetTodo(ctx context.Context, arg GetTodoParams) (Todo, error) 
 		&i.UpdatedAt,
 		&i.CreatedByUserID,
 		&i.TodoListID,
+		&i.Version,
 	)
 	return i, err
 }
 
 const getTodoForUpdate = `-- name: GetTodoForUpdate :one
-SELECT id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id FROM todo WHERE id = $1 AND todo_list_id = $2 FOR UPDATE
+SELECT id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id, version FROM todo WHERE id = $1 AND todo_list_id = $2 FOR UPDATE
 `
 
 type GetTodoForUpdateParams struct {
@@ -81,20 +100,18 @@ func (q *Queries) GetTodoForUpdate(ctx context.Context, arg GetTodoForUpdatePara
 		&i.UpdatedAt,
 		&i.CreatedByUserID,
 		&i.TodoListID,
+		&i.Version,
 	)
 	return i, err
 }
 
-const upsertTodo = `-- name: UpsertTodo :one
+const insertTodo = `-- name: InsertTodo :one
 INSERT INTO todo (id, name, completed_at, todo_list_id, created_by_user_id)
 VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (id) DO UPDATE SET
-    name = excluded.name,
-    completed_at = excluded.completed_at
-RETURNING id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id
+RETURNING id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id, version
 `
 
-type UpsertTodoParams struct {
+type InsertTodoParams struct {
 	ID              uuid.UUID  `db:"id"`
 	Name            string     `db:"name"`
 	CompletedAt     *time.Time `db:"completed_at"`
@@ -102,8 +119,9 @@ type UpsertTodoParams struct {
 	CreatedByUserID string     `db:"created_by_user_id"`
 }
 
-func (q *Queries) UpsertTodo(ctx context.Context, arg UpsertTodoParams) (Todo, error) {
-	row := q.db.QueryRow(ctx, upsertTodo,
+// InsertTodo creates a todo at version 1. An existing id is a constraint violation, never an overwrite.
+func (q *Queries) InsertTodo(ctx context.Context, arg InsertTodoParams) (Todo, error) {
+	row := q.db.QueryRow(ctx, insertTodo,
 		arg.ID,
 		arg.Name,
 		arg.CompletedAt,
@@ -119,6 +137,50 @@ func (q *Queries) UpsertTodo(ctx context.Context, arg UpsertTodoParams) (Todo, e
 		&i.UpdatedAt,
 		&i.CreatedByUserID,
 		&i.TodoListID,
+		&i.Version,
+	)
+	return i, err
+}
+
+const updateTodo = `-- name: UpdateTodo :one
+UPDATE todo
+SET name = $1, completed_at = $2, todo_list_id = $3, created_by_user_id = $4,
+    version = version + 1
+WHERE id = $5 AND todo_list_id = $3 AND version = $6
+RETURNING id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id, version
+`
+
+type UpdateTodoParams struct {
+	Name            string     `db:"name"`
+	CompletedAt     *time.Time `db:"completed_at"`
+	TodoListID      uuid.UUID  `db:"todo_list_id"`
+	CreatedByUserID string     `db:"created_by_user_id"`
+	ID              uuid.UUID  `db:"id"`
+	Version         int64      `db:"version"`
+}
+
+// UpdateTodo persists what the domain saves (every column InsertTodo writes; which may change is the domain's rule) and
+// increments the version, guarded by the version the caller read under lock. No row means the todo is gone or was
+// changed since.
+func (q *Queries) UpdateTodo(ctx context.Context, arg UpdateTodoParams) (Todo, error) {
+	row := q.db.QueryRow(ctx, updateTodo,
+		arg.Name,
+		arg.CompletedAt,
+		arg.TodoListID,
+		arg.CreatedByUserID,
+		arg.ID,
+		arg.Version,
+	)
+	var i Todo
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CompletedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreatedByUserID,
+		&i.TodoListID,
+		&i.Version,
 	)
 	return i, err
 }

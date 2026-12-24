@@ -19,7 +19,7 @@ var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
 // todoColumns are the columns of db.Todo. Dynamic queries select exactly these and scan into the
 // sqlc-generated row struct by db tag, so they share its type and the toDomain mapper.
 var todoColumns = []string{
-	"id", "name", "completed_at", "created_at", "updated_at", "created_by_user_id", "todo_list_id",
+	"id", "name", "completed_at", "created_at", "updated_at", "created_by_user_id", "todo_list_id", "version",
 }
 
 // Repository runs todo queries. Every method takes the db.DBTX to run on (the pool, or a
@@ -118,9 +118,10 @@ func (r *Repository) Get(ctx context.Context, q db.DBTX, listID, id uuid.UUID, f
 	return toDomain(row), repository.Wrap(err)
 }
 
-// Upsert inserts or updates a todo and returns the stored row.
-func (r *Repository) Upsert(ctx context.Context, q db.DBTX, t forSave) (Todo, error) {
-	row, err := db.New(q).UpsertTodo(ctx, db.UpsertTodoParams{
+// Insert creates a todo at version 1 and returns the stored row. An existing id is a constraint violation, never an
+// overwrite.
+func (r *Repository) Insert(ctx context.Context, q db.DBTX, t forSave) (Todo, error) {
+	row, err := db.New(q).InsertTodo(ctx, db.InsertTodoParams{
 		ID:              t.ID,
 		Name:            t.Name,
 		CompletedAt:     t.CompletedAt,
@@ -130,9 +131,32 @@ func (r *Repository) Upsert(ctx context.Context, q db.DBTX, t forSave) (Todo, er
 	return toDomain(row), repository.Wrap(err)
 }
 
-// Delete deletes a todo in a list. Returns repository.ErrNotFound if nothing was deleted.
-func (r *Repository) Delete(ctx context.Context, q db.DBTX, listID, id uuid.UUID) error {
-	return repository.ExpectOne(db.New(q).DeleteTodo(ctx, db.DeleteTodoParams{ID: id, TodoListID: listID}))
+// Update persists what the domain saves (every field of forSave, as Insert does; which may change is the domain's rule)
+// and increments the version. The write is guarded by version, the version the caller read under lock, so it can't
+// overwrite a change it didn't see. Returns repository.ErrNotFound if the todo is gone or its version is no longer
+// version.
+func (r *Repository) Update(ctx context.Context, q db.DBTX, t forSave, version int64) (Todo, error) {
+	row, err := db.New(q).UpdateTodo(ctx, db.UpdateTodoParams{
+		ID:              t.ID,
+		Name:            t.Name,
+		CompletedAt:     t.CompletedAt,
+		TodoListID:      t.TodoListID,
+		CreatedByUserID: t.CreatedByUserID,
+		Version:         version,
+	})
+	return toDomain(row), repository.Wrap(err)
+}
+
+// Delete deletes a todo. With a version, it deletes only if the todo is still at that version. Returns
+// repository.ErrNotFound if nothing was deleted.
+func (r *Repository) Delete(ctx context.Context, q db.DBTX, listID, id uuid.UUID, version *int64) error {
+	queries := db.New(q)
+	if version == nil {
+		return repository.ExpectOne(queries.DeleteTodo(ctx, db.DeleteTodoParams{ID: id, TodoListID: listID}))
+	}
+	return repository.ExpectOne(queries.DeleteTodoAtVersion(
+		ctx, db.DeleteTodoAtVersionParams{ID: id, TodoListID: listID, Version: *version},
+	))
 }
 
 func toDomain(row db.Todo) Todo {
@@ -143,6 +167,7 @@ func toDomain(row db.Todo) Todo {
 		CreatedByUserID: row.CreatedByUserID,
 		CreatedAt:       row.CreatedAt.UTC(),
 		UpdatedAt:       row.UpdatedAt.UTC(),
+		Version:         row.Version,
 	}
 	if row.CompletedAt != nil {
 		completed := row.CompletedAt.UTC()

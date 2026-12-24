@@ -406,6 +406,12 @@ func (c *client) createListRaw(contentType string, body io.Reader) *http.Respons
 // do sends a request to /api/v1<path> with an optional JSON body and decodes a JSON response into out.
 func (c *client) do(method, path string, body any, out any) *http.Response {
 	c.t.Helper()
+	return c.doWith(method, path, nil, body, out)
+}
+
+// doWith is do with extra request headers.
+func (c *client) doWith(method, path string, headers http.Header, body any, out any) *http.Response {
+	c.t.Helper()
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -419,6 +425,9 @@ func (c *client) do(method, path string, body any, out any) *http.Response {
 	}
 	if c.cookie != "" {
 		req.Header.Set("Cookie", c.cookie)
+	}
+	for name, values := range headers {
+		req.Header[name] = values
 	}
 	resp, err := c.http.Do(req)
 	require.NoError(c.t, err)

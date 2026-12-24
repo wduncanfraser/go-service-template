@@ -12,13 +12,24 @@ SELECT * FROM todo WHERE id = @id AND todo_list_id = @todo_list_id;
 -- name: GetTodoForUpdate :one
 SELECT * FROM todo WHERE id = @id AND todo_list_id = @todo_list_id FOR UPDATE;
 
--- name: UpsertTodo :one
+-- InsertTodo creates a todo at version 1. An existing id is a constraint violation, never an overwrite.
+-- name: InsertTodo :one
 INSERT INTO todo (id, name, completed_at, todo_list_id, created_by_user_id)
 VALUES (@id, @name, @completed_at, @todo_list_id, @created_by_user_id)
-ON CONFLICT (id) DO UPDATE SET
-    name = excluded.name,
-    completed_at = excluded.completed_at
+RETURNING *;
+
+-- UpdateTodo persists what the domain saves (every column InsertTodo writes; which may change is the domain's rule) and
+-- increments the version, guarded by the version the caller read under lock. No row means the todo is gone or was
+-- changed since.
+-- name: UpdateTodo :one
+UPDATE todo
+SET name = @name, completed_at = @completed_at, todo_list_id = @todo_list_id, created_by_user_id = @created_by_user_id,
+    version = version + 1
+WHERE id = @id AND todo_list_id = @todo_list_id AND version = @version
 RETURNING *;
 
 -- name: DeleteTodo :execrows
 DELETE FROM todo WHERE id = @id AND todo_list_id = @todo_list_id;
+
+-- name: DeleteTodoAtVersion :execrows
+DELETE FROM todo WHERE id = @id AND todo_list_id = @todo_list_id AND version = @version;

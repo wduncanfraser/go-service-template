@@ -74,7 +74,7 @@ func (s *Service) Create(
 	}
 	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[TodoList], error) {
 		return idempotency.Run(ctx, s.idem, tx, idem, func() (TodoList, error) {
-			saved, err := s.repo.Upsert(ctx, tx, in.toSave(userID))
+			saved, err := s.repo.Insert(ctx, tx, in.toSave(userID))
 			if err != nil {
 				return TodoList{}, err
 			}
@@ -90,7 +90,13 @@ func (s *Service) Create(
 }
 
 // Update renames a list or changes its description. Requires can_write.
-func (s *Service) Update(ctx context.Context, userID string, in ForUpdate) (TodoList, error) {
+//
+// It reads the list under lock, applies the update in the domain, and writes it guarded by the version read. With a
+// precondition (the request's If-Match), the version read must meet it, or nothing is written and it's
+// domain.ErrPreconditionFailed.
+func (s *Service) Update(
+	ctx context.Context, userID string, in ForUpdate, precondition *domain.VersionPrecondition,
+) (TodoList, error) {
 	if err := in.Validate(); err != nil {
 		return TodoList{}, err
 	}
@@ -103,21 +109,40 @@ func (s *Service) Update(ctx context.Context, userID string, in ForUpdate) (Todo
 		if err != nil {
 			return TodoList{}, repository.ReplaceNotFound(err, notFound)
 		}
-		return s.repo.Upsert(ctx, tx, current.toSave().apply(in))
+		if err := precondition.Check(current.Version); err != nil {
+			return TodoList{}, err
+		}
+		return s.repo.Update(ctx, tx, current.toSave().apply(in), current.Version)
 	})
 }
 
 // Delete deletes a list and its todos (by cascade), and enqueues a job in the same transaction that deletes every
 // tuple involving it after commit: its owner/editor/viewer relations and its todos' parent_list links.
 // Requires can_delete.
-func (s *Service) Delete(ctx context.Context, userID string, id uuid.UUID) error {
+//
+// With a precondition (the request's If-Match), the list is read under lock first and its version must meet it, or
+// nothing is deleted and it's domain.ErrPreconditionFailed.
+func (s *Service) Delete(
+	ctx context.Context, userID string, id uuid.UUID, precondition *domain.VersionPrecondition,
+) error {
 	notFound := &NotFoundError{ID: id}
 	resource := authorization.TodoList{ID: id}
 	if err := s.authz.Check(ctx, userID, authorization.CanDelete, resource); err != nil {
 		return authorization.ReplaceNotFound(err, notFound)
 	}
 	_, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
-		if err := s.repo.Delete(ctx, tx, id); err != nil {
+		var version *int64
+		if precondition != nil {
+			current, err := s.repo.Get(ctx, tx, id, true)
+			if err != nil {
+				return struct{}{}, repository.ReplaceNotFound(err, notFound)
+			}
+			if err := precondition.Check(current.Version); err != nil {
+				return struct{}{}, err
+			}
+			version = &current.Version
+		}
+		if err := s.repo.Delete(ctx, tx, id, version); err != nil {
 			return struct{}{}, repository.ReplaceNotFound(err, notFound)
 		}
 		return struct{}{}, jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, authorization.DeleteTuplesPayload(resource))
