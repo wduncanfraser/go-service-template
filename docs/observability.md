@@ -1,27 +1,55 @@
 # Observability
 
-- **Tracing.** OpenTelemetry spans for inbound HTTP (`otelhttp`, named by route, e.g.
-  `GET /api/v1/todo-lists/{list_id}`), outbound HTTP (OAuth, OpenFGA), Postgres (`otelpgx`), Redis (`redisotel`), and
-  logical `openfga.*` spans. Providers are passed explicitly, not set as OTel globals, which keeps tests isolated.
-- **Metrics.** OTel metrics plus the Go runtime and process collectors, served in Prometheus format at `/metrics`.
-  This includes `http_server_request_duration_seconds`, `pgxpool_*` and Redis pool metrics.
-- **Health.** `/health/ready` pings Postgres and Redis, and asks OpenFGA for the store's model. Results are cached
-  for 1s. The service starts while any of them is down: each is connected on first use (the OpenFGA store and model
-  are resolved then, and kept), and `/health/ready` reports unready until all three answer. `/health/live` checks no
-  dependency: it answers 200 while the process serves HTTP.
-- **Logs.** JSON `slog` on stdout. Each request gets an access-log line, and every line logged with a request context
-  carries `request_id`, `trace_id` and `span_id`. The `X-Request-Id` header is honored if well-formed (1–128 of
-  `A-Z a-z 0-9 . _ + / = -`), generated otherwise, and echoed back. The Problem Details `instance` is
-  `urn:request:<id>`.
+The service writes logs, produces traces and metrics, and serves health endpoints. None of them needs a backend to run;
+traces go nowhere until you turn export on.
 
-How to probe the service on Kubernetes is in [Deployment](deployment.md#health-probes).
+## Logs
 
-**Span export is off by default.** The template ships no tracing backend; choosing one belongs to whatever
-deploys the service. Opt in with the standard env vars:
+- **Format.** JSON from `log/slog` on stdout, one object per line. Each request ends with an access-log line.
+- **Correlation.** Every line logged with a request's context carries its `request_id`, `trace_id` and `span_id`, so a
+  trace leads straight to its logs and back. Log through `logger.*Context(ctx, ...)` to keep them attached.
+- **Request ids.** The request id is the client's `X-Request-Id` if it's well-formed (1–128 of
+  `A-Z a-z 0-9 . _ + / = -`), and a generated one otherwise. It's echoed back in the header, and a Problem's `instance`
+  is `urn:request:<id>`.
+
+## Tracing
+
+Tracing uses OpenTelemetry, set up in `internal/platform/telemetry`. The tracer and meter providers are passed to the
+instrumentation explicitly, not set as OpenTelemetry globals, which keeps tests isolated.
+
+- **Inbound HTTP.** `otelhttp` creates the server span of each request, named by route (such as
+  `GET /api/v1/todo-lists/{list_id}`), and continues the caller's trace if the request carries one (`traceparent`).
+- **Outbound HTTP.** Client spans for the Discord sign-in and for OpenFGA, which send the trace context on.
+- **Database.** Postgres queries, through `otelpgx`.
+- **Redis.** Redis commands, through `redisotel`.
+- **OpenFGA.** Logical `openfga.*` spans around each authorization call.
+
+**Export is off by default.** The template ships no tracing backend; choosing one belongs to whoever deploys the
+service. Opt in with the standard variables, which `autoexport` reads:
 
 ```bash
 OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make run
 ```
 
-`TestRequestTracing` asserts that DB, Redis and OpenFGA spans nest under the request's server span, and that
+`TestRequestTracing` checks that the database, Redis and OpenFGA spans nest under the request's server span, and that
 consecutive requests get separate traces.
+
+## Metrics
+
+Metrics are OpenTelemetry instruments plus the Go runtime and process collectors, served in Prometheus format at
+`/metrics`. They include `http_server_request_duration_seconds`, `pgxpool_*` and the Redis pool's metrics, and the [job
+metrics](background-jobs.md#monitoring).
+
+## Health
+
+- **`/health/live`** checks no dependency: it answers 200 while the process serves HTTP. A dependency outage never gets
+  the service restarted.
+- **`/health/ready`** pings Postgres and Redis, and asks OpenFGA for the store's model. It answers 200 when all three
+  answer and 503 otherwise, with the health library's JSON body listing each check.
+- **Answers.** Each check has a 2-second timeout. Results are cached for 1 second, so a burst of probes can't hammer the
+  dependencies.
+- **Starting without dependencies.** The service starts while Postgres, Redis or OpenFGA is down. Each is connected on
+  first use (the OpenFGA store and model are looked up then, and kept), and `/health/ready` reports unready until all
+  three answer.
+
+How to point Kubernetes probes at these is in [Deployment](deployment.md#health-probes).
