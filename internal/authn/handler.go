@@ -18,7 +18,6 @@ const (
 	stateCookieName = "oauth_state"
 	stateTTL        = 10 * time.Minute
 	stateBytes      = 32
-	loginPath       = "/login"
 )
 
 // Authenticator owns the session cookie: it serves the login/callback/logout/sessions routes and
@@ -57,11 +56,11 @@ func NewAuthenticator(
 	}
 }
 
-// RegisterRoutes adds GET /login, /callback, /logout and /sessions to mux.
+// RegisterRoutes adds GET /login, /callback and /sessions, and POST /logout, to mux.
 func (a *Authenticator) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /login", a.login)
 	mux.HandleFunc("GET /callback", a.callback)
-	mux.HandleFunc("GET /logout", a.logout)
+	mux.HandleFunc("POST /logout", a.logout)
 	mux.Handle("GET /sessions", a.RequireSession(http.HandlerFunc(a.sessions)))
 }
 
@@ -178,6 +177,9 @@ func (a *Authenticator) setSessionCookie(w http.ResponseWriter, id string, expir
 	})
 }
 
+// logout ends the session, if there is one, and clears its cookie. It's a POST so another site can't sign the user
+// out: SameSite=Lax sends the cookie on a cross-site GET navigation, not on a POST. A frontend calls it with fetch and
+// routes the user itself.
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(a.cookieName); err == nil {
 		if id, ok := a.signer.Verify(cookie.Value); ok {
@@ -187,7 +189,7 @@ func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.clearCookie(w, a.cookieName)
-	http.Redirect(w, r, loginPath, http.StatusFound)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // sessionSummary is what /sessions returns: when each of the user's sessions expires. Access and
