@@ -1226,7 +1226,7 @@ type CreateTodoListResponseObject interface {
 }
 
 type CreateTodoList201ResponseHeaders struct {
-	ETag *string
+	ETag string
 }
 
 type CreateTodoList201JSONResponse struct {
@@ -1241,14 +1241,12 @@ func (response CreateTodoList201JSONResponse) VisitCreateTodoListResponse(w http
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.ETag != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header ETag: %w", err)
-			}
-			w.Header().Set("ETag", v)
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
 		}
+		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
@@ -1427,7 +1425,7 @@ type GetTodoListResponseObject interface {
 }
 
 type GetTodoList200ResponseHeaders struct {
-	ETag *string
+	ETag string
 }
 
 type GetTodoList200JSONResponse struct {
@@ -1442,14 +1440,12 @@ func (response GetTodoList200JSONResponse) VisitGetTodoListResponse(w http.Respo
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.ETag != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header ETag: %w", err)
-			}
-			w.Header().Set("ETag", v)
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
 		}
+		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
@@ -1532,7 +1528,7 @@ type UpdateTodoListResponseObject interface {
 }
 
 type UpdateTodoList200ResponseHeaders struct {
-	ETag *string
+	ETag string
 }
 
 type UpdateTodoList200JSONResponse struct {
@@ -1547,14 +1543,12 @@ func (response UpdateTodoList200JSONResponse) VisitUpdateTodoListResponse(w http
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.ETag != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header ETag: %w", err)
-			}
-			w.Header().Set("ETag", v)
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
 		}
+		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
@@ -1757,7 +1751,7 @@ type CreateTodoInListResponseObject interface {
 }
 
 type CreateTodoInList201ResponseHeaders struct {
-	ETag *string
+	ETag string
 }
 
 type CreateTodoInList201JSONResponse struct {
@@ -1772,14 +1766,12 @@ func (response CreateTodoInList201JSONResponse) VisitCreateTodoInListResponse(w 
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.ETag != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header ETag: %w", err)
-			}
-			w.Header().Set("ETag", v)
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
 		}
+		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(201)
 	_, err := buf.WriteTo(w)
@@ -1976,7 +1968,7 @@ type GetTodoInListResponseObject interface {
 }
 
 type GetTodoInList200ResponseHeaders struct {
-	ETag *string
+	ETag string
 }
 
 type GetTodoInList200JSONResponse struct {
@@ -1991,14 +1983,12 @@ func (response GetTodoInList200JSONResponse) VisitGetTodoInListResponse(w http.R
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.ETag != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header ETag: %w", err)
-			}
-			w.Header().Set("ETag", v)
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
 		}
+		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
@@ -2082,7 +2072,7 @@ type UpdateTodoInListResponseObject interface {
 }
 
 type UpdateTodoInList200ResponseHeaders struct {
-	ETag *string
+	ETag string
 }
 
 type UpdateTodoInList200JSONResponse struct {
@@ -2097,14 +2087,12 @@ func (response UpdateTodoInList200JSONResponse) VisitUpdateTodoInListResponse(w 
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.ETag != nil {
-		{
-			v, err := runtime.StyleParamWithOptions("simple", false, "ETag", *response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-			if err != nil {
-				return fmt.Errorf("error styling response header ETag: %w", err)
-			}
-			w.Header().Set("ETag", v)
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "ETag", response.Headers.ETag, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header ETag: %w", err)
 		}
+		w.Header().Set("ETag", v)
 	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
