@@ -121,10 +121,13 @@ via `parent_list`.
   - sealed `Resource` (`TodoList`, `Todo`) and `ResourceType`;
   - `Permission` (`CommonPermission`: `CanRead`/`CanWrite`/`CanDelete`);
   - `Tuple` (`UserRelation`, `ResourceRelation`).
-- `DeleteAllTuplesFor` deletes structural child links first and direct relations last. It deletes in chunks of 100
-  and checks per-tuple statuses, because the SDK doesn't surface non-transactional chunk errors.
-- `DeleteTuplesJobHandler` (`authorization.delete_tuples`) runs `DeleteAllTuplesFor` for a deleted list or todo. Since
-  it deletes whatever tuples exist, per-todo relations need no change there.
+- `DeleteAllTuplesFor` deletes the links pointing at the resource first and direct relations last. The links are
+  derived from the pinned model by `childLinks` (`child_links.go`), from each relation's directly related user types,
+  so a new relation in the model needs no code change; it cleans one level only. It deletes in chunks of 100 and
+  checks per-tuple statuses, because the SDK doesn't surface non-transactional chunk errors.
+- `DeleteTuplesJobHandler` (`authorization.delete_tuples`) runs `DeleteAllTuplesFor` for a deleted list or todo. A
+  list delete cascades its todos in the database but cleans up tuples for the list only, so per-todo relations would
+  be left behind.
 
 ### Background jobs (`internal/platform/jobs`)
 
