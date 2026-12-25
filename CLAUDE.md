@@ -71,8 +71,8 @@ constructed in `internal/app/app.go`.
   - Validate input, then `authz.Check`, *before* opening a transaction.
   - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, error) {...})`.
   - Every pool connection has `statement_timeout` (`DATABASE_STATEMENTTIMEOUT`); a cancelled statement fails the
-    call, so a 500. There's no acquire timeout: a wait for a connection ends with the context (the request's, or the
-    job run's timeout).
+    call, so a 500. There's no acquire timeout: a wait for a connection ends with the context (the request's, or a job
+    handler's timeout). The worker's own queue queries have no deadline; they end at shutdown.
   - Tuple writes (`authz.WriteTuples`) go **inside** the transaction, so a failure rolls back the DB change. Deletes
     go the other way: enqueue an `authorization.DeleteTuplesKind` job (`jobs.Enqueue(ctx, tx, ...)`) in the
     transaction, and it deletes the tuples after commit.
