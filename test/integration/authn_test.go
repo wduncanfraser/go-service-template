@@ -227,6 +227,20 @@ func TestWrongMethodIs405WithAllow(t *testing.T) {
 	assert.Equal(t, api.TypeBadRequest, problem.Type)
 }
 
+func TestTrailingSlashIs404(t *testing.T) {
+	c := newClient(t, defaultTestUser)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/todo-lists/"},
+		{http.MethodDelete, "/todo-lists/" + uuid.NewString() + "/"},
+	} {
+		var problem genapi.ProblemDetails
+		resp := c.do(tc.method, tc.path, nil, &problem)
+		assert.Equal(t, http.StatusNotFound, resp.StatusCode, "%s %s", tc.method, tc.path)
+		assert.Empty(t, resp.Header.Get("Allow"), "%s %s", tc.method, tc.path)
+		assert.Equal(t, api.TypeNotFound, problem.Type, "%s %s", tc.method, tc.path)
+	}
+}
+
 func TestCallback(t *testing.T) {
 	const state = "test-state"
 	callback := func(query string) *http.Response {
