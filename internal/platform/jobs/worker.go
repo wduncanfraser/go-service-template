@@ -251,14 +251,13 @@ func (w *Worker) registerSchedules(ctx context.Context) {
 
 func (w *Worker) run(ctx context.Context, job claimedJob) {
 	handler := w.handlers[job.kind]
+	attrs := []attribute.KeyValue{attribute.String("job.id", job.id.String()), attribute.String("job.kind", job.kind)}
+	// A recurring job's claims aren't counted (its attempts stay 0), so it has no attempt number.
+	if handler.Interval() == 0 {
+		attrs = append(attrs, attribute.Int("job.attempt", int(job.attempts)))
+	}
 	ctx, span := w.tracer.Start(ctx, "job "+job.kind,
-		trace.WithNewRoot(),
-		trace.WithSpanKind(trace.SpanKindConsumer),
-		trace.WithAttributes(
-			attribute.String("job.id", job.id.String()),
-			attribute.String("job.kind", job.kind),
-			attribute.Int("job.attempt", int(job.attempts)),
-		))
+		trace.WithNewRoot(), trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attrs...))
 	defer span.End()
 
 	err := w.attempt(ctx, handler, job)
@@ -320,7 +319,7 @@ func (w *Worker) record(ctx context.Context, handler Handler, job claimedJob, er
 
 	w.runs.Add(ctx, 1, metric.WithAttributes(attribute.String("kind", job.kind), attribute.String("outcome", outcome)))
 	if err != nil {
-		w.logFailure(ctx, job, outcome, err)
+		w.logFailure(ctx, job, interval > 0, outcome, err)
 	}
 }
 
@@ -330,9 +329,15 @@ func (w *Worker) reschedule(
 	return w.repo.reschedule(ctx, w.pool, job, delay, lastError, resetAttempts)
 }
 
-func (w *Worker) logFailure(ctx context.Context, job claimedJob, outcome string, err error) {
-	message := fmt.Sprintf("job %s failed (attempt %d of %d)", job.kind, job.attempts, job.maxAttempts)
+// logFailure logs a failed run. A recurring job has no attempt number: it runs again on its interval, whatever
+// happens.
+func (w *Worker) logFailure(ctx context.Context, job claimedJob, recurring bool, outcome string, err error) {
 	attrs := []any{slog.String("job_id", job.id.String()), slog.String("job_kind", job.kind), slog.Any("error", err)}
+	if recurring {
+		w.logger.WarnContext(ctx, fmt.Sprintf("recurring job %s failed: %v", job.kind, err), attrs...)
+		return
+	}
+	message := fmt.Sprintf("job %s failed (attempt %d of %d)", job.kind, job.attempts, job.maxAttempts)
 	if outcome == "dead" {
 		w.logger.ErrorContext(ctx, message+"; giving up", attrs...)
 		return

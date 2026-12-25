@@ -14,7 +14,8 @@ import (
 
 const claimJobs = `-- name: ClaimJobs :many
 UPDATE job
-SET locked_until = now() + make_interval(secs => $1::float8), attempts = attempts + 1
+SET locked_until = now() + make_interval(secs => $1::float8),
+    attempts = CASE WHEN unique_key IS NULL THEN attempts + 1 ELSE attempts END
 WHERE id IN (
     SELECT j.id FROM job j
     WHERE j.kind = ANY($2::text[])
@@ -44,7 +45,9 @@ type ClaimJobsRow struct {
 }
 
 // ClaimJobs leases up to max_jobs due jobs of the given kinds. Rows another worker is claiming are skipped, not
-// waited for.
+// waited for. A claim counts as an attempt only for an enqueued job: a recurring job's row (unique_key set) is
+// rescheduled on its interval whatever happens, so its attempts stay 0 and it never dies, even after runs that were
+// never recorded (a pod killed mid-run).
 func (q *Queries) ClaimJobs(ctx context.Context, arg ClaimJobsParams) ([]ClaimJobsRow, error) {
 	rows, err := q.db.Query(ctx, claimJobs, arg.LeaseSeconds, arg.Kinds, arg.MaxJobs)
 	if err != nil {
@@ -159,6 +162,8 @@ WHERE id IN (
       AND (attempts >= max_attempts OR kind <> ALL($2::text[]))
     LIMIT $3
 )
+  AND updated_at < now() - make_interval(secs => $1::float8)
+  AND (attempts >= max_attempts OR kind <> ALL($2::text[]))
 `
 
 type PurgeJobsParams struct {
@@ -169,6 +174,10 @@ type PurgeJobsParams struct {
 
 // PurgeJobs deletes up to batch_size of the jobs untouched for older_than_seconds that are dead, or of a kind no
 // handler runs.
+//
+// The outer WHERE repeats the subquery's conditions. If a picked row changes before the delete reaches it (a dead
+// job re-armed by hand), the delete waits for its lock, then rechecks only the outer WHERE against the new row: with
+// the id alone, it would delete the re-armed job.
 func (q *Queries) PurgeJobs(ctx context.Context, arg PurgeJobsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, purgeJobs, arg.OlderThanSeconds, arg.RegisteredKinds, arg.BatchSize)
 	if err != nil {

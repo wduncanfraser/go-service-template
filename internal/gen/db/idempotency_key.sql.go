@@ -97,6 +97,7 @@ WHERE (user_id, key) IN (
     WHERE created_at <= now() - make_interval(secs => $1::float8)
     LIMIT $2
 )
+  AND created_at <= now() - make_interval(secs => $1::float8)
 `
 
 type PurgeIdempotencyKeysParams struct {
@@ -105,6 +106,10 @@ type PurgeIdempotencyKeysParams struct {
 }
 
 // PurgeIdempotencyKeys deletes up to batch_size of the keys older than ttl_seconds.
+//
+// The outer WHERE repeats the age check. If a picked key is taken over before the delete reaches it
+// (ClaimIdempotencyKey resets created_at), the delete waits for its lock, then rechecks only the outer WHERE against
+// the new row: with the key alone, it would delete the key just taken over, and a retry would create again.
 func (q *Queries) PurgeIdempotencyKeys(ctx context.Context, arg PurgeIdempotencyKeysParams) (int64, error) {
 	result, err := q.db.Exec(ctx, purgeIdempotencyKeys, arg.TtlSeconds, arg.BatchSize)
 	if err != nil {

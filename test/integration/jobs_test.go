@@ -16,10 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wduncanfraser/go-service-template/internal/config"
+	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 )
@@ -263,6 +265,29 @@ func TestRecurringJobHasOneRowRescheduledAfterEachRun(t *testing.T) {
 	assert.True(t, later)
 }
 
+func TestRecurringJobNeverDiesFromRunsThatWereNeverRecorded(t *testing.T) {
+	resetDB(t)
+	handler := &recurring{}
+	newWorker(t, 0, handler).RunDue(t.Context(), 10)
+
+	// A replica that stops mid-run leaves the row leased, and records nothing; another claims it once the lease
+	// passes. More such runs than the kind's max attempts.
+	q := db.New(env.app.Pool)
+	for range 25 {
+		execSQL(t, "UPDATE job SET run_at = now(), locked_until = now() - interval '1 second'")
+		claimed, err := q.ClaimJobs(t.Context(),
+			db.ClaimJobsParams{LeaseSeconds: 60, Kinds: []string{recurringKind.Name}, MaxJobs: 10})
+		require.NoError(t, err)
+		require.Len(t, claimed, 1)
+	}
+	execSQL(t, "UPDATE job SET run_at = now(), locked_until = now() - interval '1 second'")
+
+	assert.Equal(t, 1, newWorker(t, 0, handler).RunDue(t.Context(), 10), "still claimable")
+	var attempts int
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT attempts FROM job").Scan(&attempts))
+	assert.Zero(t, attempts)
+}
+
 func TestSampleQueueReportsDueDeadAndLagPerKind(t *testing.T) {
 	resetDB(t)
 	insert := func(kind, runAt string, attempts int, lockedUntil string) {
@@ -375,4 +400,45 @@ func TestPurgeDeletesABacklogLargerThanOneBatch(t *testing.T) {
 	require.NoError(t, purge.Handle(t.Context(), nil))
 
 	assert.Equal(t, 3, rowCount(t, "job"), "only the dead jobs still inside the retention period are left")
+}
+
+// whileBlockedOnALock runs statement (which must take a row lock that hold's transaction holds) in the background,
+// waits until it's blocked on that lock, then commits hold and waits for statement to finish.
+func whileBlockedOnALock(t *testing.T, hold func(tx pgx.Tx), statement func() error) {
+	t.Helper()
+	tx, err := env.app.Pool.Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	hold(tx)
+
+	done := make(chan error, 1)
+	go func() { done <- statement() }()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := env.app.Pool.QueryRow(t.Context(),
+			"SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()").
+			Scan(&waiting)
+		return err == nil && waiting > 0
+	}, 10*time.Second, 10*time.Millisecond, "the statement waits for the lock")
+	require.NoError(t, tx.Commit(t.Context()))
+	require.NoError(t, <-done)
+}
+
+func TestPurgeKeepsADeadJobReArmedWhileItRuns(t *testing.T) {
+	resetDB(t)
+	execSQL(t, "INSERT INTO job (kind, payload, attempts, updated_at) VALUES ('test.flaky', '{}', 20, now() - interval '2 days')")
+	worker := newWorker(t, 0, &flaky{})
+	purge := jobs.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, worker.Kinds, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	whileBlockedOnALock(t,
+		func(tx pgx.Tx) {
+			_, err := tx.Exec(t.Context(), "UPDATE job SET attempts = 0, run_at = now(), last_error = NULL")
+			require.NoError(t, err)
+		},
+		func() error { return purge.Handle(t.Context(), nil) })
+
+	var attempts int
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT attempts FROM job").Scan(&attempts),
+		"the re-armed job is kept")
+	assert.Zero(t, attempts)
 }

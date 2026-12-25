@@ -4,10 +4,10 @@ package domain
 // Page is one page of results plus the metadata describing it.
 type Page[T any] struct {
 	Data       []T
-	PageNumber int
+	PageNumber int64
 	PageSize   int
-	TotalRows  int
-	TotalPages int
+	TotalRows  int64
+	TotalPages int64
 }
 
 // MapPage converts a page's items, keeping its metadata.

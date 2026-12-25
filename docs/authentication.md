@@ -25,9 +25,9 @@ The browser holds only the session's id, in a signed cookie.
 - **Lifetime.** A session expires with the user's Discord token. The cookie expires with the session (`Expires`), and is
   re-sent with the new expiry after a refresh.
 - **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
-  Discord refuses the refresh, or the session has no refresh token, the request is a 401 and the user signs in again. If
-  Discord can't be reached, the request goes ahead with the current session, which hasn't expired yet, and the next
-  request tries again.
+  Discord refuses the refresh, the request is a 401 and the user signs in again. A session with no refresh token is used
+  until it expires, then the user signs in again. If Discord can't be reached, or its answer has no expiry, the request
+  goes ahead with the current session, which hasn't expired yet, and the next request tries again.
 - **Refreshes at the same time.** A page's first calls can all try to refresh the same session. If the provider accepts
   a refresh token only once, the first refresh wins and the others are refused. So a refused refresh reads the session
   again: if another request has already refreshed it, the request uses that session instead of being a 401.
@@ -46,7 +46,8 @@ The service never redirects to `/login`. A frontend sends the user there itself,
 - **`GET /sessions`** lists the user's sessions as `{userId, expiration}`.
 - **`POST /logout`** deletes the session and its cookie and answers 204, with or without a session. It's a POST so
   another site can't sign a user out: `SameSite=Lax` sends the cookie on a cross-site GET navigation, but not on a POST.
-  A frontend calls it with `fetch` and then routes the user itself.
+  A frontend calls it with `fetch` and then routes the user itself. If the session can't be deleted, it's a 500: the
+  session may still be valid, so the client should try again. The cookie is cleared either way.
 
 Signing in locally needs a Discord application; see [Running Locally](../README.md#running-locally). The cookie,
 provider and redirect settings are in [Configuration](../README.md#configuration).

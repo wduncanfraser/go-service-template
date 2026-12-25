@@ -42,7 +42,7 @@ func NewService(db database.DB, repo *Repository, authz authorization.Service, i
 
 // List returns the page of lists the user can read, including lists shared with them. The
 // read-snapshot transaction gives the count and page queries one consistent snapshot.
-func (s *Service) List(ctx context.Context, userID string, pageSize, page int) (domain.Page[TodoList], error) {
+func (s *Service) List(ctx context.Context, userID string, pageSize int, page int64) (domain.Page[TodoList], error) {
 	ids, err := s.authz.ListResourceIDs(ctx, userID, authorization.CanRead, authorization.TypeTodoList)
 	if err != nil {
 		return domain.Page[TodoList]{}, err

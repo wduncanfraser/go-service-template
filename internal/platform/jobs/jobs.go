@@ -62,7 +62,8 @@ type Handler interface {
 	// Kind is the job kind this handles.
 	Kind() Kind
 	// Interval is how often a recurring kind runs, or 0 for a kind that's enqueued. A recurring kind has one
-	// row, created at startup, which a worker reschedules after each run, failed or not: it never dies.
+	// row, created at startup, which a worker reschedules after each run, failed or not. Its claims aren't
+	// counted as attempts, so it never dies, even after runs that were never recorded.
 	Interval() time.Duration
 	// Handle runs the job. An error retries it later.
 	Handle(ctx context.Context, payload json.RawMessage) error

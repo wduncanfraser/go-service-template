@@ -12,14 +12,14 @@ import (
 )
 
 func TestPagination(t *testing.T) {
-	assert.Equal(t, 0, repository.TotalPages(0, 20))
-	assert.Equal(t, 1, repository.TotalPages(20, 20))
-	assert.Equal(t, 2, repository.TotalPages(21, 20))
-	assert.Equal(t, 0, repository.Offset(1, 20))
-	assert.Equal(t, 40, repository.Offset(3, 20))
+	assert.Equal(t, int64(0), repository.TotalPages(0, 20))
+	assert.Equal(t, int64(1), repository.TotalPages(20, 20))
+	assert.Equal(t, int64(2), repository.TotalPages(21, 20))
+	assert.Equal(t, int64(0), repository.Offset(1, 20))
+	assert.Equal(t, int64(40), repository.Offset(3, 20))
 
 	page := repository.NewPage([]int{1, 2}, 5, 2, 1)
-	assert.Equal(t, 3, page.TotalPages)
+	assert.Equal(t, int64(3), page.TotalPages)
 	assert.Empty(t, repository.EmptyPage[int](20, 1).Data)
 }
 

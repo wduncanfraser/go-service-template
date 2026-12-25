@@ -230,6 +230,27 @@ func TestIdempotencyExpiredKeyIsTakenOverAndPurged(t *testing.T) {
 	assert.Equal(t, []string{"live"}, keys)
 }
 
+func TestIdempotencyPurgeKeepsAKeyTakenOverWhileItRuns(t *testing.T) {
+	resetDB(t)
+	_, err := env.app.Pool.Exec(t.Context(),
+		"INSERT INTO idempotency_key (user_id, key, fingerprint, created_at) VALUES ('user', 'key', 'old', now() - interval '25 hours')")
+	require.NoError(t, err)
+	purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	// As ClaimIdempotencyKey takes over an expired key: a new fingerprint, and created_at reset.
+	whileBlockedOnALock(t,
+		func(tx pgx.Tx) {
+			_, err := tx.Exec(t.Context(), "UPDATE idempotency_key SET fingerprint = 'new', created_at = now()")
+			require.NoError(t, err)
+		},
+		func() error { return purge.Handle(t.Context(), nil) })
+
+	var fingerprint string
+	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT fingerprint FROM idempotency_key").Scan(&fingerprint),
+		"the key taken over is kept")
+	assert.Equal(t, "new", fingerprint)
+}
+
 func TestIdempotencyPurgeDeletesABacklogLargerThanOneBatch(t *testing.T) {
 	resetDB(t)
 	backlog := 2*jobs.PurgeBatchSize + 500

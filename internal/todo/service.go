@@ -50,7 +50,7 @@ func NewService(db database.DB, repo *Repository, authz authorization.Service, i
 
 // ListAll returns the page of todos across every list the user can read.
 func (s *Service) ListAll(
-	ctx context.Context, userID string, filter Filter, pageSize, page int,
+	ctx context.Context, userID string, filter Filter, pageSize int, page int64,
 ) (domain.Page[Todo], error) {
 	listIDs, err := s.authz.ListResourceIDs(ctx, userID, authorization.CanRead, authorization.TypeTodoList)
 	if err != nil {
@@ -63,7 +63,7 @@ func (s *Service) ListAll(
 
 // ListByList returns the page of a list's todos.
 func (s *Service) ListByList(
-	ctx context.Context, userID string, listID uuid.UUID, filter Filter, pageSize, page int,
+	ctx context.Context, userID string, listID uuid.UUID, filter Filter, pageSize int, page int64,
 ) (domain.Page[Todo], error) {
 	err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.TodoList{ID: listID})
 	if err != nil {

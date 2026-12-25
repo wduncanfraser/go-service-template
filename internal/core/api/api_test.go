@@ -113,10 +113,13 @@ func TestPageParams(t *testing.T) {
 	size, page, err := api.PageParams(nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, api.DefaultPageSize, size)
-	assert.Equal(t, 1, page)
+	assert.Equal(t, int64(1), page)
 
-	for _, bad := range [][2]int{{0, 1}, {101, 1}, {10, 0}} {
-		_, _, err := api.PageParams(&bad[0], &bad[1])
+	for _, bad := range []struct {
+		size int
+		page int64
+	}{{0, 1}, {101, 1}, {10, 0}} {
+		_, _, err := api.PageParams(&bad.size, &bad.page)
 		assert.Error(t, err, bad)
 	}
 }

@@ -112,6 +112,11 @@ func (p *DiscordProvider) Refresh(ctx context.Context, session UserSession) (Use
 	if err != nil {
 		return UserSession{}, fmt.Errorf("refresh token for user %s: %w", session.UserID, classifyTokenError(err))
 	}
+	// Without an expiry the session would never expire, and every request would refresh it.
+	if token.Expiry.IsZero() {
+		return UserSession{}, fmt.Errorf("%w: the token response for user %s has no expires_in", ErrProviderUnavailable,
+			session.UserID)
+	}
 	refreshed := session
 	refreshed.AccessToken = token.AccessToken
 	refreshed.RefreshToken = &token.RefreshToken

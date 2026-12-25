@@ -15,7 +15,7 @@ const (
 // PageParams resolves optional pageSize/page query parameters, applying defaults and rejecting
 // values outside the spec's bounds with a contract-violation 400. The request validator rejects them
 // first; this keeps a handler safe without it.
-func PageParams(pageSize, page *int) (size, number int, err error) {
+func PageParams(pageSize *int, page *int64) (size int, number int64, err error) {
 	size, number = DefaultPageSize, 1
 	if pageSize != nil {
 		size = *pageSize
