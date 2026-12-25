@@ -47,7 +47,8 @@ tests apply the same migrations with the dbmate Go library, versioned in `go.mod
         seconds: 5
   ```
 - **Grace period.** Kubernetes kills the pod after `terminationGracePeriodSeconds` (default 30). Keep it longer than the
-  `preStop` delay plus the shutdown time. The defaults fit: 5 + 15 + 10 seconds.
+  `preStop` delay plus the shutdown time. With the defaults that's 5 + 15 + 10 seconds, exactly 30, with nothing to
+  spare: set it to 40.
 
 ## Health probes
 
