@@ -125,12 +125,20 @@ func findStoreID(ctx context.Context, client *fgaclient.OpenFgaClient, name stri
 	if err != nil {
 		return "", fmt.Errorf("list openfga stores: %w", err)
 	}
+	var ids []string
 	for _, s := range stores.GetStores() {
 		if s.GetName() == name {
-			return s.GetId(), nil
+			ids = append(ids, s.GetId())
 		}
 	}
-	return "", fmt.Errorf("openfga store %q not found; run provisioning", name)
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("openfga store %q not found; run provisioning", name)
+	case 1:
+		return ids[0], nil
+	default:
+		return "", fmt.Errorf("%d openfga stores are named %q; set OPENFGA_STOREID to choose one", len(ids), name)
+	}
 }
 
 // Check implements Service. A denied permission is followed by a can_read check, to tell "no access

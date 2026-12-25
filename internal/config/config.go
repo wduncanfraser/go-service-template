@@ -119,9 +119,9 @@ type Idempotency struct {
 // OpenFGA configures the authorization store.
 //
 // StoreID, when set, is used directly and is the recommended way to point at a store: OpenFGA store
-// names are not unique, so resolving by StoreName (the convenient default for local dev and tests,
-// where provisioning creates exactly one `todo` store) picks the first match if duplicates exist.
-// Prefer setting OPENFGA_STOREID in any shared environment.
+// names are not unique. Resolving by StoreName is the convenient default for local dev and tests,
+// where provisioning creates exactly one `todo` store; if several stores have the name, the lookup
+// fails. Set OPENFGA_STOREID in any shared environment.
 type OpenFGA struct {
 	APIURL    string `env:"APIURL" envDefault:"http://localhost:8081"`
 	StoreName string `env:"STORENAME" envDefault:"todo"`
