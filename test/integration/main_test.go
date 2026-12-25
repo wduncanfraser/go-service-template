@@ -58,6 +58,8 @@ const (
 	tokenOutageCode = "token-outage"
 	// refreshOutageToken is a refresh token the stand-in's token endpoint fails on with a 503.
 	refreshOutageToken = "refresh-outage"
+	// noExpiryRefreshToken is a refresh token the stand-in refreshes with a response that has no expires_in.
+	noExpiryRefreshToken = "no-expiry"
 	// identityOutageCode is exchanged for a token that the stand-in's identity endpoint fails on.
 	identityOutageCode = "identity-outage"
 )
@@ -205,8 +207,8 @@ var discordTraceContexts atomic.Int64
 var beforeRefusingRefresh sync.Map
 
 // discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
-// goodRefreshToken and exchanges goodAuthCode and identityOutageCode, fails with a 503 for
-// tokenOutageCode and refreshOutageToken, and rejects anything else. The identity endpoint fails with a 503 for the token
+// goodRefreshToken (and noExpiryRefreshToken, without an expiry) and exchanges goodAuthCode and identityOutageCode,
+// fails with a 503 for tokenOutageCode and refreshOutageToken, and rejects anything else. The identity endpoint fails with a 503 for the token
 // identityOutageCode was exchanged for.
 func discordStandIn(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("traceparent") != "" {
@@ -236,9 +238,13 @@ func discordToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var accessToken string
+	expiresIn := int((7 * 24 * time.Hour).Seconds())
 	switch form := r.PostForm; {
 	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == goodRefreshToken:
 		accessToken = "refreshed-access-token"
+	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == noExpiryRefreshToken:
+		accessToken = "refreshed-access-token"
+		expiresIn = 0
 	case form.Get("grant_type") == "authorization_code" && form.Get("code") == tokenOutageCode,
 		form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == refreshOutageToken:
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -255,13 +261,16 @@ func discordToken(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	body := map[string]any{
 		"access_token":  accessToken,
 		"token_type":    "Bearer",
 		"refresh_token": "next-refresh-token",
-		"expires_in":    int((7 * 24 * time.Hour).Seconds()),
-	})
+	}
+	if expiresIn > 0 {
+		body["expires_in"] = expiresIn
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // migrate applies db/migrations with dbmate, exactly as compose and CI do.

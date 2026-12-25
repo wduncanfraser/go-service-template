@@ -89,16 +89,16 @@ type NullableTodoListDescription = string
 // PaginationMetadata Paginated Results with metadata describing the page
 type PaginationMetadata struct {
 	// Page Example: 1
-	Page int `json:"page"`
+	Page int64 `json:"page"`
 
 	// PageSize Example: 20
 	PageSize int `json:"pageSize"`
 
 	// TotalPages Example: 100
-	TotalPages int `json:"totalPages"`
+	TotalPages int64 `json:"totalPages"`
 
 	// TotalRows Example: 1000
-	TotalRows int `json:"totalRows"`
+	TotalRows int64 `json:"totalRows"`
 }
 
 // ProblemDetails RFC 9457 compliant error response
@@ -270,7 +270,7 @@ type IdempotencyKey = string
 type IfMatch = string
 
 // PageNumber defines model for PageNumber.
-type PageNumber = int
+type PageNumber = int64
 
 // PageSize defines model for PageSize.
 type PageSize = int
@@ -466,7 +466,7 @@ func (siw *ServerInterfaceWrapper) ListTodoLists(w http.ResponseWriter, r *http.
 
 	// ------------- Optional query parameter "page" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
@@ -688,7 +688,7 @@ func (siw *ServerInterfaceWrapper) ListTodosInList(w http.ResponseWriter, r *htt
 
 	// ------------- Optional query parameter "page" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
@@ -950,7 +950,7 @@ func (siw *ServerInterfaceWrapper) ListTodos(w http.ResponseWriter, r *http.Requ
 
 	// ------------- Optional query parameter "page" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {

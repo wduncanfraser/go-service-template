@@ -13,28 +13,28 @@ import (
 const DefaultLockTimeout = 5 * time.Second
 
 // TotalPages is the number of pages needed for totalRows at pageSize (pageSize must be > 0).
-func TotalPages(totalRows, pageSize int) int {
-	return (totalRows + pageSize - 1) / pageSize
+func TotalPages(totalRows int64, pageSize int) int64 {
+	return (totalRows + int64(pageSize) - 1) / int64(pageSize)
 }
 
-// Offset is the row offset of a 1-based page.
-func Offset(page, pageSize int) int {
-	return (page - 1) * pageSize
+// Offset is the row offset of a 1-based page that isn't past the last, so it's at most the row count.
+func Offset(page int64, pageSize int) int64 {
+	return (page - 1) * int64(pageSize)
 }
 
 // PastLastPage reports whether page is beyond the last page of totalRows: a page with no rows, whose
 // offset is never computed, so it can't overflow however large page is.
-func PastLastPage(page, totalRows, pageSize int) bool {
+func PastLastPage(page, totalRows int64, pageSize int) bool {
 	return page > TotalPages(totalRows, pageSize)
 }
 
 // EmptyPage is a page with no rows, for callers known in advance to have access to nothing.
-func EmptyPage[T any](pageSize, page int) domain.Page[T] {
+func EmptyPage[T any](pageSize int, page int64) domain.Page[T] {
 	return domain.Page[T]{Data: []T{}, PageNumber: page, PageSize: pageSize}
 }
 
 // NewPage assembles a page from a row count and that page's data.
-func NewPage[T any](data []T, totalRows, pageSize, page int) domain.Page[T] {
+func NewPage[T any](data []T, totalRows int64, pageSize int, page int64) domain.Page[T] {
 	return domain.Page[T]{
 		Data:       data,
 		PageNumber: page,

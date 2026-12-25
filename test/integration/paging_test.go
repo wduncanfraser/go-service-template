@@ -56,19 +56,21 @@ func TestPagePastTheLastIsEmpty(t *testing.T) {
 	list := createList(t, c, "Only")
 	createTodo(t, c, list.ID, "a")
 
-	const huge = "2147483647"
-	var lists genapi.ListTodoListsResponse
-	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists?page="+huge, nil, &lists).StatusCode)
-	assert.Empty(t, lists.Data)
-	assert.Equal(t, genapi.PaginationMetadata{Page: 2147483647, PageSize: 20, TotalPages: 1, TotalRows: 1},
-		lists.Pagination)
+	// The largest 32-bit page, one past the largest 32-bit unsigned page, and the largest 64-bit page.
+	for _, huge := range []int64{2147483647, 4294967296, 9223372036854775807} {
+		query := fmt.Sprintf("?page=%d", huge)
+		want := genapi.PaginationMetadata{Page: huge, PageSize: 20, TotalPages: 1, TotalRows: 1}
+		var lists genapi.ListTodoListsResponse
+		require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists"+query, nil, &lists).StatusCode, huge)
+		assert.Empty(t, lists.Data, huge)
+		assert.Equal(t, want, lists.Pagination, huge)
 
-	for _, path := range []string{"/todos", "/todo-lists/" + list.ID + "/todos"} {
-		var todos genapi.ListTodosResponse
-		require.Equal(t, http.StatusOK, c.do(http.MethodGet, path+"?page="+huge, nil, &todos).StatusCode, path)
-		assert.Empty(t, todos.Data, path)
-		assert.Equal(t, genapi.PaginationMetadata{Page: 2147483647, PageSize: 20, TotalPages: 1, TotalRows: 1},
-			todos.Pagination, path)
+		for _, path := range []string{"/todos", "/todo-lists/" + list.ID + "/todos"} {
+			var todos genapi.ListTodosResponse
+			require.Equal(t, http.StatusOK, c.do(http.MethodGet, path+query, nil, &todos).StatusCode, path, huge)
+			assert.Empty(t, todos.Data, path, huge)
+			assert.Equal(t, want, todos.Pagination, path, huge)
+		}
 	}
 }
 

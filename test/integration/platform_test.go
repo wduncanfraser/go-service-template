@@ -153,7 +153,7 @@ func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
 	require.NoError(t, err)
 	ids := []uuid.UUID{existing, later}
 
-	totals, err := database.InReadSnapshot(ctx, env.app.Pool, func(tx pgx.Tx) ([2]int, error) {
+	totals, err := database.InReadSnapshot(ctx, env.app.Pool, func(tx pgx.Tx) ([2]int64, error) {
 		before, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
 		require.NoError(t, err)
 		_, err = db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: later, Name: "later", CreatedByUserID: "u"})
@@ -161,10 +161,10 @@ func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
 		after, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
 		require.NoError(t, err)
 		assert.Len(t, after.Data, 1)
-		return [2]int{before.TotalRows, after.TotalRows}, nil
+		return [2]int64{before.TotalRows, after.TotalRows}, nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, [2]int{1, 1}, totals)
+	assert.Equal(t, [2]int64{1, 1}, totals)
 }
 
 // TestRequestTracing checks that database, Redis and OpenFGA spans nest under the request's server

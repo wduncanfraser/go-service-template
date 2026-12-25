@@ -36,7 +36,7 @@ func NewRepository() *Repository { return &Repository{} }
 // ListByListID returns one page of a list's todos. Run it in a REPEATABLE READ transaction
 // (database.InReadSnapshot) so the count and the page come from one snapshot.
 func (r *Repository) ListByListID(
-	ctx context.Context, q db.DBTX, listID uuid.UUID, filter Filter, pageSize, page int,
+	ctx context.Context, q db.DBTX, listID uuid.UUID, filter Filter, pageSize int, page int64,
 ) (domain.Page[Todo], error) {
 	return r.listPaged(ctx, q, sq.And{sq.Eq{"todo_list_id": listID}, filter.condition()}, pageSize, page)
 }
@@ -44,7 +44,7 @@ func (r *Repository) ListByListID(
 // ListByListIDs returns one page of the todos across the given lists. Run it in a REPEATABLE READ
 // transaction (database.InReadSnapshot) so the count and the page come from one snapshot.
 func (r *Repository) ListByListIDs(
-	ctx context.Context, q db.DBTX, listIDs []uuid.UUID, filter Filter, pageSize, page int,
+	ctx context.Context, q db.DBTX, listIDs []uuid.UUID, filter Filter, pageSize int, page int64,
 ) (domain.Page[Todo], error) {
 	if len(listIDs) == 0 {
 		return repository.EmptyPage[Todo](pageSize, page), nil
@@ -67,13 +67,13 @@ func (f Filter) condition() sq.Sqlizer {
 // listPaged runs the count and page queries with one shared condition, so the total can't drift
 // from the rows returned.
 func (r *Repository) listPaged(
-	ctx context.Context, q db.DBTX, where sq.Sqlizer, pageSize, page int,
+	ctx context.Context, q db.DBTX, where sq.Sqlizer, pageSize int, page int64,
 ) (domain.Page[Todo], error) {
 	countSQL, countArgs, err := psql.Select("count(*)").From("todo").Where(where).ToSql()
 	if err != nil {
 		return domain.Page[Todo]{}, fmt.Errorf("build count query: %w", err)
 	}
-	var total int
+	var total int64
 	if err := q.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
 		return domain.Page[Todo]{}, repository.Wrap(err)
 	}

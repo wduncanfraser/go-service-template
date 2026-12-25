@@ -14,8 +14,9 @@ up by workers that run inside the service itself (`internal/platform/jobs`).
   job's row when it's enqueued) and `Timeout` (default 4 minutes). These belong to the work, not to the deployment, so
   they're set in code, not configuration.
 - **Make a job recurring.** Give the handler an `Interval`. A recurring kind has a single row, whose `unique_key` is the
-  kind, created at startup if it's missing. The worker reschedules it after each run, whether the run failed or not.
-  Only one worker can claim it at a time, so it runs once across all replicas, with no leader election.
+  kind, created at startup if it's missing. The worker reschedules it after each run, whether the run failed or not. Its
+  runs aren't counted as attempts, so it never dies, even if a run is never recorded. Only one worker can claim it at a
+  time, so it runs once across all replicas, with no leader election.
 
 Jobs today: `authorization.delete_tuples` ([Authorization](authorization.md)), `jobs.purge_dead`, and
 `idempotency.purge_expired` ([Idempotency keys](idempotency.md)).

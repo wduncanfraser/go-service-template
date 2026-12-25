@@ -130,7 +130,7 @@ func TestListTodos(t *testing.T) {
 		var page genapi.ListTodosResponse
 		require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todos"+tc.query, nil, &page).StatusCode)
 		assert.Len(t, page.Data, tc.want, tc.query)
-		assert.Equal(t, tc.want, page.Pagination.TotalRows, tc.query)
+		assert.Equal(t, int64(tc.want), page.Pagination.TotalRows, tc.query)
 	}
 
 	var paged genapi.ListTodosResponse

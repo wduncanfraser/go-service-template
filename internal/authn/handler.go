@@ -70,8 +70,8 @@ func (a *Authenticator) RegisterRoutes(mux *http.ServeMux) {
 // send its fetch into the provider's login page). A session close to expiry is refreshed first: if
 // the provider refuses, the user has to sign in again, unless another request already refreshed the
 // session; if it can't be reached, the current session is used and the refresh is tried again on the
-// next request. A session store failure is a 500, not a 401: the user is still signed in, and the
-// outage shows up as server errors.
+// next request. A session with no refresh token is used until it expires. A session store failure is
+// a 500, not a 401: the user is still signed in, and the outage shows up as server errors.
 func (a *Authenticator) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, ok, err := a.validSession(w, r)
@@ -106,7 +106,8 @@ func (a *Authenticator) validSession(w http.ResponseWriter, r *http.Request) (Us
 		return session, true, nil
 	}
 	if session.RefreshToken == nil {
-		return UserSession{}, false, nil
+		// It can't be refreshed, but it's valid until it expires; the store drops it then.
+		return session, a.now().Before(session.Expiration), nil
 	}
 	refreshed, err := a.provider.Refresh(ctx, session)
 	if errors.Is(err, ErrProviderUnavailable) {
@@ -220,13 +221,17 @@ func (a *Authenticator) setSessionCookie(w http.ResponseWriter, id string, expir
 // logout ends the session, if there is one, and clears its cookie. It's a POST so another site can't sign the user
 // out: SameSite=Lax sends the cookie on a cross-site GET navigation, not on a POST. A frontend calls it with fetch and
 // routes the user itself.
+//
+// If the session can't be deleted, it's a 500: the session may still be valid, so the client should try again. The
+// cookie is cleared either way.
 func (a *Authenticator) logout(w http.ResponseWriter, r *http.Request) {
+	a.clearCookie(w, a.cookieName)
 	if id, ok := a.sessionID(r); ok {
 		if err := a.store.Invalidate(r.Context(), id); err != nil {
-			a.logger.ErrorContext(r.Context(), "invalidate session failed", slog.Any("error", err))
+			a.errors.WriteError(w, r, fmt.Errorf("invalidate session: %w", err))
+			return
 		}
 	}
-	a.clearCookie(w, a.cookieName)
 	w.WriteHeader(http.StatusNoContent)
 }
 

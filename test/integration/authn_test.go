@@ -43,13 +43,31 @@ func TestSessionNearExpiryIsRefreshed(t *testing.T) {
 
 func TestFailedRefreshRequiresSigningInAgain(t *testing.T) {
 	revoked := "revoked"
-	for _, refresh := range []*string{&revoked, nil} {
-		c := anonymousClient(t)
-		c.cookie = testCookieName + "=" + sessionCookie(t, defaultTestUser, 2*time.Hour, refresh)
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + sessionCookie(t, defaultTestUser, 2*time.Hour, &revoked)
 
-		resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
-		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	}
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestSessionWithoutARefreshTokenIsUsedUntilItExpires(t *testing.T) {
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + sessionCookie(t, defaultTestUser, 2*time.Hour, nil)
+
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "it can't be refreshed, but it hasn't expired")
+	assert.Empty(t, resp.Header.Values("Set-Cookie"), "not refreshed, so no new cookie")
+}
+
+func TestRefreshWithoutAnExpiryKeepsTheSession(t *testing.T) {
+	refresh := noExpiryRefreshToken
+	value := sessionCookie(t, defaultTestUser, 2*time.Hour, &refresh)
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + value
+
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "treated as an outage: the current session is still used")
+	assert.Empty(t, resp.Header.Values("Set-Cookie"), "not refreshed, so no new cookie")
 }
 
 func TestRefusedRefreshUsesASessionAnotherRequestRefreshed(t *testing.T) {
