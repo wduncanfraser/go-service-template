@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	clientTimeout = 30 * time.Second
+	clientTimeout = 10 * time.Second
 	// Go's default transport keeps only 2 idle connections per host. Under load, a hot dependency
 	// such as OpenFGA (several calls per API request) would churn connections and pile up sockets in
 	// TIME_WAIT, so keep a pool sized for real concurrency.

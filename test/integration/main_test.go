@@ -55,6 +55,8 @@ const (
 	goodAuthCode = "good-code"
 	// tokenOutageCode makes the stand-in's token endpoint fail with a 503.
 	tokenOutageCode = "token-outage"
+	// refreshOutageToken is a refresh token the stand-in's token endpoint fails on with a 503.
+	refreshOutageToken = "refresh-outage"
 	// identityOutageCode is exchanged for a token that the stand-in's identity endpoint fails on.
 	identityOutageCode = "identity-outage"
 )
@@ -194,7 +196,7 @@ var discordTraceContexts atomic.Int64
 
 // discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
 // goodRefreshToken and exchanges goodAuthCode and identityOutageCode, fails with a 503 for
-// tokenOutageCode, and rejects anything else. The identity endpoint fails with a 503 for the token
+// tokenOutageCode and refreshOutageToken, and rejects anything else. The identity endpoint fails with a 503 for the token
 // identityOutageCode was exchanged for.
 func discordStandIn(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("traceparent") != "" {
@@ -227,7 +229,8 @@ func discordToken(w http.ResponseWriter, r *http.Request) {
 	switch form := r.PostForm; {
 	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == goodRefreshToken:
 		accessToken = "refreshed-access-token"
-	case form.Get("grant_type") == "authorization_code" && form.Get("code") == tokenOutageCode:
+	case form.Get("grant_type") == "authorization_code" && form.Get("code") == tokenOutageCode,
+		form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == refreshOutageToken:
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	case form.Get("grant_type") == "authorization_code" &&

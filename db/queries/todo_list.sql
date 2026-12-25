@@ -6,8 +6,8 @@ SELECT count(*) FROM todo_list WHERE id = ANY(@ids::uuid[]);
 -- name: ListTodoListsByIDs :many
 SELECT * FROM todo_list
 WHERE id = ANY(@ids::uuid[])
-ORDER BY created_at ASC
-LIMIT @row_limit OFFSET @row_offset;
+ORDER BY created_at ASC, id ASC
+LIMIT @row_limit OFFSET sqlc.arg(row_offset)::bigint;
 
 -- name: GetTodoList :one
 SELECT * FROM todo_list WHERE id = @id;

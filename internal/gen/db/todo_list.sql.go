@@ -128,13 +128,13 @@ func (q *Queries) InsertTodoList(ctx context.Context, arg InsertTodoListParams) 
 const listTodoListsByIDs = `-- name: ListTodoListsByIDs :many
 SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list
 WHERE id = ANY($1::uuid[])
-ORDER BY created_at ASC
-LIMIT $3 OFFSET $2
+ORDER BY created_at ASC, id ASC
+LIMIT $3 OFFSET $2::bigint
 `
 
 type ListTodoListsByIDsParams struct {
 	Ids       []uuid.UUID `db:"ids"`
-	RowOffset int32       `db:"row_offset"`
+	RowOffset int64       `db:"row_offset"`
 	RowLimit  int32       `db:"row_limit"`
 }
 

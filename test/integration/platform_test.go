@@ -23,6 +23,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/wduncanfraser/go-service-template/internal/app"
+	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/config"
 	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
@@ -280,6 +281,18 @@ func TestStartsWhileDependenciesAreDown(t *testing.T) {
 	for _, name := range []string{"postgres", "redis", "openfga"} {
 		assert.Equal(t, "down", report.Details[name].Status, name)
 	}
+
+	// A validly signed cookie whose session can't be read is a server error, not "signed out".
+	key, err := cfg.Authentication.SigningKey()
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodGet, server.URL+app.APIBasePath+"/todo-lists", nil)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: testCookieName, Value: authn.NewSigner(key).Sign(uuid.NewString())})
+	resp, err = http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode, "a session store outage is a 500")
+	assert.Equal(t, "application/problem+json", resp.Header.Get("Content-Type"))
 }
 
 func TestCORS(t *testing.T) {

@@ -40,6 +40,8 @@ tests apply the same migrations with the dbmate Go library, versioned in `go.mod
 - **Bounded waits.** Each statement is bounded by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)), so a stalled one fails and gives its connection back. A wait for a pool
   connection ends with the request: when the client goes away, or a job run's timeout passes.
+- **Other dependencies.** A Valkey command waits at most 2 seconds, and a call to OpenFGA or Discord at most 10 seconds.
+  Connecting to any of them waits at most 5 seconds.
 - **Long statements.** A statement that's long by design, such as a backfill run as a job, raises its own limit inside
   its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
 
