@@ -63,9 +63,9 @@ type routerDeps struct {
 
 // newRouter assembles every route and the middleware around them.
 //
-// Request flow: otelhttp (server span) -> request id -> panic recovery -> access log -> CORS -> mux.
+// Request flow: otelhttp (server span) -> request id -> access log -> panic recovery -> CORS -> mux.
 // Under /api/v1: session check (401 without one) -> body limit (413) -> OpenAPI request validation ->
-// generated parameter binding -> feature handler.
+// idempotency fingerprint -> generated parameter binding -> feature handler.
 func newRouter(d routerDeps) (http.Handler, error) {
 	errs := api.ErrorWriter{Logger: d.logger}
 
