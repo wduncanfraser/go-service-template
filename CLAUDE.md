@@ -33,13 +33,14 @@ make run
 
 Or `docker compose up` for the full stack. App on `http://localhost:8080`, Swagger UI at `/swagger`.
 
-## Relationship to ktor-koin-template
+## Relationship to the other templates
 
-This template serves the identical API on the identical DB schema as its Kotlin sibling. `docs/kotlin-parity.md`
-lists what is shared (contracts, migrations, `fga/`, `e2e/`, env vars, Redis session layout) and the deliberate
-behavioral differences. Keep shared files byte-identical. If you change behavior covered there, update that file.
-Don't introduce new differences casually. Comparisons with the Kotlin template belong only in that file: the README, the
-other `docs/` files and code comments describe this template on its own.
+This template serves the same API on the same DB schema as ktor-koin-template and rust-service-template. The
+[templates](https://github.com/wduncanfraser/templates) repository's `docs/backends.md` lists what is shared
+(contracts, migrations, `fga/`, `e2e/`, env vars, Redis session layout) and the deliberate differences, and its drift
+check reports shared files that differ. Keep shared files byte-identical. If you change behavior covered there, update
+that doc too. Don't introduce new differences casually. Comparisons with the other templates belong only in that doc:
+the README, `docs/` and code comments describe this template on its own.
 
 ## Architecture
 
