@@ -196,10 +196,10 @@ func allowedMethods(specRouter routers.Router, r *http.Request) []string {
 }
 
 func corsMiddleware(cfg config.Cors) *cors.Cors {
-	origins := make(map[string]bool, 2*len(cfg.AllowedHosts))
-	for _, host := range cfg.AllowedHosts {
-		if host = strings.TrimSpace(host); host != "" {
-			origins["http://"+host], origins["https://"+host] = true, true
+	origins := make(map[string]bool, len(cfg.AllowedOrigins))
+	for _, origin := range cfg.AllowedOrigins {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins[origin] = true
 		}
 	}
 	// Credentials: the session is a cookie, so a cross-origin call can't authenticate without them. A request
@@ -207,9 +207,11 @@ func corsMiddleware(cfg config.Cors) *cors.Cors {
 	// client that sends Origin isn't refused.
 	// A function, not AllowedOrigins: rs/cors reads an empty AllowedOrigins as every origin.
 	return cors.New(cors.Options{
-		AllowOriginFunc:  func(origin string) bool { return origins[origin] },
-		AllowedMethods:   []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete},
-		AllowedHeaders:   []string{"Content-Type", "Authorization"},
+		AllowOriginFunc: func(origin string) bool { return origins[origin] },
+		AllowedMethods:  []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete},
+		AllowedHeaders:  []string{"Content-Type", "Authorization", "If-Match", "Idempotency-Key", "X-Request-Id"},
+		// The version for the next If-Match, and the id to quote in a report.
+		ExposedHeaders:   []string{"ETag", "X-Request-Id"},
 		AllowCredentials: true,
 	})
 }

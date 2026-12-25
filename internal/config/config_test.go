@@ -23,7 +23,7 @@ func TestLoadDefaults(t *testing.T) {
 	setRequired(t)
 	cfg, err := config.Load()
 	require.NoError(t, err)
-	assert.Empty(t, cfg.Cors.AllowedHosts, "no cross-origin browser access unless configured")
+	assert.Empty(t, cfg.Cors.AllowedOrigins, "no cross-origin browser access unless configured")
 	assert.Equal(t, "client", cfg.Authentication.OAuth.ClientID)
 }
 
@@ -63,16 +63,25 @@ func TestLoadRequiresASigningKeyOf32Bytes(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesWildcardOrigins(t *testing.T) {
-	for _, hosts := range []string{"*", "localhost:5173,*.example.com"} {
-		t.Run(hosts, func(t *testing.T) {
+func TestLoadRefusesAnythingButOrigins(t *testing.T) {
+	for _, origins := range []string{
+		"*", "http://localhost:5173,https://*.example.com", "localhost:5173", "https://app.example.com/",
+	} {
+		t.Run(origins, func(t *testing.T) {
 			setRequired(t)
-			t.Setenv("CORS_ALLOWEDHOSTS", hosts)
+			t.Setenv("CORS_ALLOWEDORIGINS", origins)
 			_, err := config.Load()
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "CORS_ALLOWEDHOSTS")
+			assert.Contains(t, err.Error(), "CORS_ALLOWEDORIGINS")
 		})
 	}
+}
+
+func TestLoadAcceptsOrigins(t *testing.T) {
+	setRequired(t)
+	t.Setenv("CORS_ALLOWEDORIGINS", "http://localhost:5173, https://app.example.com")
+	_, err := config.Load()
+	require.NoError(t, err)
 }
 
 func TestLoadJobsDefaultsAndDurations(t *testing.T) {
