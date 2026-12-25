@@ -136,8 +136,8 @@ func New(
 }
 
 // Run serves HTTP and runs the job workers until ctx is cancelled, then shuts down gracefully: in-flight
-// requests and running jobs get Server.ShutdownTimeout to finish. A job still running then is reclaimed by
-// another worker once its lease passes.
+// requests and running jobs get Server.ShutdownTimeout to finish. Jobs still running then are cancelled, and
+// another worker reclaims each once its lease passes.
 func (a *App) Run(ctx context.Context) error {
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(a.cfg.Server.Port)),
@@ -155,9 +155,11 @@ func (a *App) Run(ctx context.Context) error {
 
 	workersCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
+	jobCtx, abortJobs := context.WithCancel(context.WithoutCancel(ctx))
+	defer abortJobs()
 	workersDone := make(chan struct{})
 	go func() {
-		a.Jobs.Run(workersCtx)
+		a.Jobs.Run(workersCtx, jobCtx)
 		close(workersDone)
 	}()
 
@@ -171,22 +173,40 @@ func (a *App) Run(ctx context.Context) error {
 	stopWorkers()
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.Server.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("graceful shutdown: %w", err)
-	}
-	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("http server: %w", err)
+	err := srv.Shutdown(shutdownCtx)
+	if err != nil {
+		err = fmt.Errorf("graceful shutdown: %w", err)
+	} else if serveErr := <-errCh; !errors.Is(serveErr, http.ErrServerClosed) {
+		err = fmt.Errorf("http server: %w", serveErr)
 	}
 	select {
 	case <-workersDone:
 	case <-shutdownCtx.Done():
-		a.logger.WarnContext(ctx, "jobs still running at shutdown; they'll be reclaimed when their leases pass")
+		a.logger.WarnContext(ctx, "jobs still running at shutdown; cancelling them, they'll be reclaimed when "+
+			"their leases pass")
 	}
-	return nil
+	return err
 }
 
-// Close releases connections and flushes telemetry.
+// poolCloseWait is the longest Close waits for borrowed database connections to come back.
+const poolCloseWait = 5 * time.Second
+
+// Close releases connections and flushes telemetry. It stops waiting for the database pool after poolCloseWait,
+// or when ctx ends: a request or job still holding a connection then can't keep the process from exiting. Redis
+// is closed and telemetry flushed either way.
 func (a *App) Close(ctx context.Context) error {
-	a.Pool.Close()
-	return errors.Join(a.Redis.Close(), a.Telemetry.Shutdown(ctx))
+	closed := make(chan struct{})
+	go func() {
+		a.Pool.Close()
+		close(closed)
+	}()
+	wait, cancel := context.WithTimeout(ctx, poolCloseWait)
+	defer cancel()
+	var poolErr error
+	select {
+	case <-closed:
+	case <-wait.Done():
+		poolErr = errors.New("database pool didn't close in time: a request or job still holds a connection")
+	}
+	return errors.Join(poolErr, a.Redis.Close(), a.Telemetry.Shutdown(ctx))
 }
