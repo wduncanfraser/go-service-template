@@ -77,8 +77,8 @@ children inherit the parent's permissions. In this template the parent is a todo
   service creates OpenFGA's schema. `fga-provision` creates the `todo` store and model only if they don't exist yet, so
   repeated `up` never creates a duplicate.
 - **Choosing the store.** Without `OPENFGA_STOREID`, the service finds the store by its name, `OPENFGA_STORENAME`, which
-  is convenient locally. Store names aren't unique (if several stores share the name, the first one listed is used), so
-  set `OPENFGA_STOREID` in any shared environment.
+  is convenient locally. Store names aren't unique (if several stores share the name, the lookup fails), so set
+  `OPENFGA_STOREID` in any shared environment.
 - **First use.** The store and its latest model are looked up on first use, not at startup, so the service starts while
   OpenFGA is down or not yet provisioned. A failed lookup is retried by the next call. Once found, they're kept, so a
   new model version takes effect at the next start.

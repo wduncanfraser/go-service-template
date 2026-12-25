@@ -178,6 +178,8 @@ plus the caller's transaction (`db.DBTX`), and keep the repository and its row t
 - Use `internal/platform/telemetry`. Providers are injected and **not** set as OTel globals; pass `tel.TracerProvider`
   / `tel.MeterProvider` explicitly to new instrumentation.
 - Export is configured by `OTEL_*` env vars through autoexport, and is off unless `OTEL_TRACES_EXPORTER` is set.
+- Outbound HTTP uses `httpx.NewClient` for the service's own dependencies (OpenFGA: requests carry the trace context)
+  and `httpx.NewExternalClient` for third parties (Discord: client spans, no trace context).
 - Logging uses `slog` with context. Always log through `logger.*Context(ctx, ...)` so `request_id`/`trace_id` are
   attached.
 

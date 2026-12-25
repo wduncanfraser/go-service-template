@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	fgaclient "github.com/openfga/go-sdk/client"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
@@ -82,4 +83,31 @@ func TestDeleteAllTuplesForChunks(t *testing.T) {
 	assert.Empty(t, fgaTuples(t, "todo_list:"+list.ID.String(), "", ""))
 
 	require.NoError(t, authz.DeleteAllTuplesFor(ctx, authorization.TypeTodoList, list.ID), "idempotent")
+}
+
+func TestStoreNameSharedByTwoStoresIsRefused(t *testing.T) {
+	ctx := context.Background()
+	client, err := fgaclient.NewSdkClient(&fgaclient.ClientConfiguration{ApiUrl: env.cfg.OpenFGA.APIURL})
+	require.NoError(t, err)
+	name := "duplicate-" + uuid.NewString()
+	for range 2 {
+		_, err := client.CreateStore(ctx).Body(fgaclient.ClientCreateStoreRequest{Name: name}).Execute()
+		require.NoError(t, err)
+	}
+	service := func(storeID string) *authorization.OpenFGAService {
+		cfg := env.cfg.OpenFGA
+		cfg.StoreName, cfg.StoreID = name, storeID
+		svc, err := authorization.NewOpenFGAService(cfg, http.DefaultClient,
+			noop.NewTracerProvider().Tracer(""), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		require.NoError(t, err)
+		return svc
+	}
+
+	err = service("").Ping(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "2 openfga stores are named")
+	// An explicit store id is used whatever the name.
+	storeID, err := env.fga.GetStoreId()
+	require.NoError(t, err)
+	require.NoError(t, service(storeID).Ping(ctx))
 }

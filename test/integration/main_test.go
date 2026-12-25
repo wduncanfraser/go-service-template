@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,11 +189,17 @@ func newApp(ctx context.Context, tp trace.TracerProvider) (*app.App, error) {
 	}))
 }
 
+// discordTraceContexts counts requests that reached the Discord stand-in carrying a trace context: none should.
+var discordTraceContexts atomic.Int64
+
 // discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
 // goodRefreshToken and exchanges goodAuthCode and identityOutageCode, fails with a 503 for
 // tokenOutageCode, and rejects anything else. The identity endpoint fails with a 503 for the token
 // identityOutageCode was exchanged for.
 func discordStandIn(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("traceparent") != "" {
+		discordTraceContexts.Add(1)
+	}
 	switch r.URL.Path {
 	case "/token":
 		discordToken(w, r)
