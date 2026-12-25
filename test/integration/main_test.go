@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -199,6 +200,10 @@ func newAppWith(ctx context.Context, cfg config.Config, tp trace.TracerProvider)
 // discordTraceContexts counts requests that reached the Discord stand-in carrying a trace context: none should.
 var discordTraceContexts atomic.Int64
 
+// beforeRefusingRefresh holds, per refresh token, a func the stand-in runs before refusing a refresh with that
+// token. A test uses it to act as a request that refreshed the session first.
+var beforeRefusingRefresh sync.Map
+
 // discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
 // goodRefreshToken and exchanges goodAuthCode and identityOutageCode, fails with a 503 for
 // tokenOutageCode and refreshOutageToken, and rejects anything else. The identity endpoint fails with a 503 for the token
@@ -242,6 +247,9 @@ func discordToken(w http.ResponseWriter, r *http.Request) {
 		(form.Get("code") == goodAuthCode || form.Get("code") == identityOutageCode):
 		accessToken = form.Get("code") + "-token"
 	default:
+		if hook, ok := beforeRefusingRefresh.Load(form.Get("refresh_token")); ok {
+			hook.(func())()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"invalid_grant"}`)

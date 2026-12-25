@@ -68,9 +68,10 @@ func (a *Authenticator) RegisterRoutes(mux *http.ServeMux) {
 // RequireSession lets a request through only with a valid session, which it puts on the request
 // context; anything else gets a 401 Problem Details, which a frontend can act on (a redirect would
 // send its fetch into the provider's login page). A session close to expiry is refreshed first: if
-// the provider refuses, the user has to sign in again; if it can't be reached, the current session
-// is used and the refresh is tried again on the next request. A session store failure is a 500, not
-// a 401: the user is still signed in, and the outage shows up as server errors.
+// the provider refuses, the user has to sign in again, unless another request already refreshed the
+// session; if it can't be reached, the current session is used and the refresh is tried again on the
+// next request. A session store failure is a 500, not a 401: the user is still signed in, and the
+// outage shows up as server errors.
 func (a *Authenticator) RequireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, ok, err := a.validSession(w, r)
@@ -115,15 +116,37 @@ func (a *Authenticator) validSession(w http.ResponseWriter, r *http.Request) (Us
 		return session, true, nil
 	}
 	if err != nil {
-		a.logger.WarnContext(ctx, "token refresh failed, re-authentication required",
-			slog.String("user_id", session.UserID), slog.Any("error", err))
-		return UserSession{}, false, nil
+		return a.afterRefusedRefresh(w, r, id, session, err)
 	}
 	if err := a.store.Write(ctx, id, refreshed); err != nil {
 		return UserSession{}, false, fmt.Errorf("store refreshed session: %w", err)
 	}
 	a.setSessionCookie(w, id, refreshed.Expiration)
 	return refreshed, true, nil
+}
+
+// afterRefusedRefresh handles a refresh the provider refused. Several requests can refresh one session at once,
+// such as a page's first calls. With a provider that invalidates a refresh token once it's used, the first refresh
+// wins and the others are refused. So a refused refresh reads the session again: if its refresh token has changed,
+// another request refreshed it, and that session is used. Otherwise the user has to sign in again.
+//
+// A refusal that arrives after the winner's provider call but before its store write still finds the old token,
+// so that request is a 401.
+func (a *Authenticator) afterRefusedRefresh(
+	w http.ResponseWriter, r *http.Request, id string, session UserSession, refusal error,
+) (UserSession, bool, error) {
+	ctx := r.Context()
+	stored, err := a.store.Read(ctx, id)
+	if err != nil && !errors.Is(err, ErrSessionNotFound) {
+		return UserSession{}, false, fmt.Errorf("read session: %w", err)
+	}
+	if err == nil && stored.RefreshToken != nil && *stored.RefreshToken != *session.RefreshToken {
+		a.setSessionCookie(w, id, stored.Expiration)
+		return stored, true, nil
+	}
+	a.logger.WarnContext(ctx, "token refresh failed, re-authentication required",
+		slog.String("user_id", session.UserID), slog.Any("error", refusal))
+	return UserSession{}, false, nil
 }
 
 // sessionID returns the session id from the request's cookie, if it has one with a valid signature.
