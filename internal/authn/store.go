@@ -14,7 +14,14 @@ import (
 // ErrSessionNotFound means no session is stored under the id.
 var ErrSessionNotFound = errors.New("session not found")
 
+// storeTimeout bounds each store call as a whole. The client retries a command whose connection dropped (as after a
+// Valkey restart), and each attempt has its own timeout; this caps their sum, so a stalled or unreachable Valkey fails
+// the request after 3 seconds instead of holding it through every retry.
+const storeTimeout = 3 * time.Second
+
 // SessionStore keeps sessions in Redis.
+//
+// Each call gives up after storeTimeout in all, retries included.
 //
 // Each session is stored at "session:<session-id>" with an expiry matching its token's expiry, and
 // indexed per user in the sorted set "user:<user-id>:sessions", scored by expiry in epoch millis, so
@@ -32,6 +39,8 @@ func NewSessionStore(rdb redis.Cmdable) *SessionStore { return &SessionStore{rdb
 // index that has none, and GT extends one that ends sooner, so an earlier-expiring session never
 // shortens it.
 func (s *SessionStore) Write(ctx context.Context, id string, session UserSession) error {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
 	value, err := json.Marshal(session) //nolint:gosec // tokens are stored server-side by design, never sent out
 	if err != nil {
 		return fmt.Errorf("encode session: %w", err)
@@ -73,6 +82,8 @@ return 1
 func (s *SessionStore) ReplaceRefreshed(
 	ctx context.Context, id, previousRefreshToken string, session UserSession,
 ) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
 	value, err := json.Marshal(session) //nolint:gosec // tokens are stored server-side by design, never sent out
 	if err != nil {
 		return false, fmt.Errorf("encode session: %w", err)
@@ -89,6 +100,8 @@ func (s *SessionStore) ReplaceRefreshed(
 
 // Read returns the session stored under id, or ErrSessionNotFound.
 func (s *SessionStore) Read(ctx context.Context, id string) (UserSession, error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
 	value, err := s.rdb.Get(ctx, sessionKey(id)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return UserSession{}, ErrSessionNotFound
@@ -105,6 +118,8 @@ func (s *SessionStore) Read(ctx context.Context, id string) (UserSession, error)
 
 // Invalidate deletes the session and its user-index entry. Missing sessions are not an error.
 func (s *SessionStore) Invalidate(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
 	session, err := s.Read(ctx, id)
 	switch {
 	case errors.Is(err, ErrSessionNotFound):
@@ -125,6 +140,8 @@ func (s *SessionStore) Invalidate(ctx context.Context, id string) error {
 
 // ListByUser returns the user's live sessions, pruning expired index entries first.
 func (s *SessionStore) ListByUser(ctx context.Context, userID string) ([]UserSession, error) {
+	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
+	defer cancel()
 	key := userSessionsKey(userID)
 	now := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	if err := s.rdb.ZRemRangeByScore(ctx, key, "-inf", now).Err(); err != nil {
