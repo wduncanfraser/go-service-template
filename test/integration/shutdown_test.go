@@ -5,13 +5,19 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wduncanfraser/go-service-template/internal/config"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
+	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 )
 
 var blockingKind = jobs.Kind{Name: "test.blocking", Timeout: time.Minute}
@@ -38,7 +44,11 @@ func TestShutdownCancelsJobsStillRunningAtItsDeadline(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = a.Close(context.Background()) })
 	handler := blocking{started: make(chan struct{}), cancelled: make(chan struct{})}
-	a.Jobs = newWorker(t, 1, handler)
+	tel, err := telemetry.NewForTest(nil)
+	require.NoError(t, err)
+	a.Jobs, err = jobs.NewWorker(env.app.Pool, config.Jobs{Workers: 1, Retention: time.Hour, PollInterval: time.Second},
+		tel, slog.New(slog.NewTextHandler(io.Discard, nil)), handler)
+	require.NoError(t, err)
 	enqueue(t, blockingKind, 0, 0)
 
 	ctx, stop := context.WithCancel(t.Context())
@@ -62,6 +72,19 @@ func TestShutdownCancelsJobsStillRunningAtItsDeadline(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("the job still running at the deadline wasn't cancelled")
 	}
+
+	// Stopped, not failed: it's left leased for another worker to reclaim, and no run is counted.
+	var attempts int
+	var lastError *string
+	var leased bool
+	require.NoError(t, env.app.Pool.QueryRow(context.Background(),
+		"SELECT attempts, last_error, locked_until > now() FROM job").Scan(&attempts, &lastError, &leased))
+	assert.Equal(t, 1, attempts)
+	assert.Nil(t, lastError)
+	assert.True(t, leased)
+	recorder := httptest.NewRecorder()
+	tel.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	assert.NotContains(t, recorder.Body.String(), "jobs_runs_total{")
 }
 
 func TestCloseDoesNotWaitForeverForAHeldConnection(t *testing.T) {
