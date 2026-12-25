@@ -18,7 +18,8 @@ var ErrSessionNotFound = errors.New("session not found")
 //
 // Each session is stored at "session:<session-id>" with an expiry matching its token's expiry, and
 // indexed per user in the sorted set "user:<user-id>:sessions", scored by expiry in epoch millis, so
-// a user's live sessions can be listed.
+// a user's live sessions can be listed. The index expires with the user's longest-lived session, so
+// it doesn't outlive them.
 type SessionStore struct {
 	rdb redis.Cmdable
 }
@@ -26,15 +27,23 @@ type SessionStore struct {
 // NewSessionStore returns a store backed by rdb.
 func NewSessionStore(rdb redis.Cmdable) *SessionStore { return &SessionStore{rdb: rdb} }
 
-// Write stores the session under id and indexes it against its user.
+// Write stores the session under id and indexes it against its user. It also removes the index's
+// expired entries and makes the index expire no sooner than this session: NX sets an expiry on an
+// index that has none, and GT extends one that ends sooner, so an earlier-expiring session never
+// shortens it.
 func (s *SessionStore) Write(ctx context.Context, id string, session UserSession) error {
 	value, err := json.Marshal(session) //nolint:gosec // tokens are stored server-side by design, never sent out
 	if err != nil {
 		return fmt.Errorf("encode session: %w", err)
 	}
+	index := userSessionsKey(session.UserID)
+	expiresAt := session.Expiration.UnixMilli()
 	_, err = s.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
 		p.SetArgs(ctx, sessionKey(id), value, redis.SetArgs{ExpireAt: session.Expiration})
-		p.ZAdd(ctx, userSessionsKey(session.UserID), redis.Z{Score: float64(session.Expiration.UnixMilli()), Member: id})
+		p.ZRemRangeByScore(ctx, index, "-inf", strconv.FormatInt(time.Now().UnixMilli(), 10))
+		p.ZAdd(ctx, index, redis.Z{Score: float64(expiresAt), Member: id})
+		p.Do(ctx, "PEXPIREAT", index, expiresAt, "NX")
+		p.Do(ctx, "PEXPIREAT", index, expiresAt, "GT")
 		return nil
 	})
 	if err != nil {
