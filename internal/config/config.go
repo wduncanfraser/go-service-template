@@ -7,6 +7,7 @@ package config
 import (
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -37,12 +38,15 @@ type Server struct {
 }
 
 // Cors configures allowed browser origins. Allowed origins may send credentials (the session cookie), so
-// each must be named: a wildcard is refused at startup.
+// each must be named in full, scheme included: anything else is refused at startup.
 type Cors struct {
-	// AllowedHosts are host[:port] values; both http and https origins are allowed for each.
+	// AllowedOrigins are scheme://host[:port] values, e.g. https://app.example.com.
 	// Unset, no origin is allowed: a service that no browser calls needs none.
-	AllowedHosts []string `env:"ALLOWEDHOSTS" envSeparator:","`
+	AllowedOrigins []string `env:"ALLOWEDORIGINS" envSeparator:","`
 }
+
+// origin is a scheme and a host, with an optional port: exactly what a browser sends as Origin.
+var origin = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]+)?$`)
 
 // Authentication configures sessions and the OAuth provider.
 type Authentication struct {
@@ -153,9 +157,10 @@ func Load() (Config, error) {
 	if _, err := cfg.Authentication.SigningKey(); err != nil {
 		return Config{}, err
 	}
-	for _, host := range cfg.Cors.AllowedHosts {
-		if strings.Contains(host, "*") {
-			return Config{}, fmt.Errorf("CORS_ALLOWEDHOSTS must name each host, got %q", host)
+	for _, o := range cfg.Cors.AllowedOrigins {
+		if o = strings.TrimSpace(o); o != "" && !origin.MatchString(o) {
+			return Config{}, fmt.Errorf(
+				"CORS_ALLOWEDORIGINS must list origins such as https://app.example.com (no wildcard or path), got %q", o)
 		}
 	}
 	return cfg, nil

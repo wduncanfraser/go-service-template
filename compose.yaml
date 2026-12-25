@@ -13,7 +13,7 @@ services:
       REDIS_HOST: valkey
       OPENFGA_APIURL: http://openfga:8080
       AUTHENTICATION_OAUTH_POSTLOGINREDIRECTURL: http://localhost:80/
-      CORS_ALLOWEDHOSTS: localhost:5173
+      CORS_ALLOWEDORIGINS: http://localhost:5173
       # Tracing is instrumented but export is off by default (see internal/platform/telemetry). To
       # send traces to an OTLP backend, set OTEL_TRACES_EXPORTER=otlp and OTEL_EXPORTER_OTLP_ENDPOINT.
     ports:

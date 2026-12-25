@@ -287,20 +287,35 @@ func TestCORS(t *testing.T) {
 		req, err := http.NewRequest(http.MethodOptions, env.server.URL+app.APIBasePath+"/todo-lists", nil)
 		require.NoError(t, err)
 		req.Header.Set("Origin", origin)
-		req.Header.Set("Access-Control-Request-Method", http.MethodPost)
-		req.Header.Set("Access-Control-Request-Headers", "content-type")
+		req.Header.Set("Access-Control-Request-Method", http.MethodPut)
+		// Sorted and lowercase, as browsers send it.
+		req.Header.Set("Access-Control-Request-Headers", "content-type,idempotency-key,if-match,x-request-id")
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		return resp
 	}
 
-	for _, origin := range []string{"http://localhost:5173", "https://localhost:5173"} {
-		resp := preflight(origin)
-		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
-		assert.Equal(t, origin, resp.Header.Get("Access-Control-Allow-Origin"))
-		assert.Equal(t, "true", resp.Header.Get("Access-Control-Allow-Credentials"))
-	}
+	resp := preflight("http://localhost:5173")
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, "http://localhost:5173", resp.Header.Get("Access-Control-Allow-Origin"))
+	assert.Equal(t, "true", resp.Header.Get("Access-Control-Allow-Credentials"))
+	assert.Equal(t, "content-type,idempotency-key,if-match,x-request-id", resp.Header.Get("Access-Control-Allow-Headers"))
+
+	t.Run("the same host over the other scheme isn't allowed", func(t *testing.T) {
+		assert.Empty(t, preflight("https://localhost:5173").Header.Get("Access-Control-Allow-Origin"))
+	})
+
+	t.Run("an allowed origin can read the ETag and request id", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodGet, env.server.URL+"/health/live", nil)
+		require.NoError(t, err)
+		req.Header.Set("Origin", "http://localhost:5173")
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, "http://localhost:5173", resp.Header.Get("Access-Control-Allow-Origin"))
+		assert.Equal(t, "Etag, X-Request-Id", resp.Header.Get("Access-Control-Expose-Headers"))
+	})
 
 	t.Run("a disallowed origin is served without CORS headers", func(t *testing.T) {
 		resp := preflight("https://evil.example")

@@ -10,8 +10,8 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/config"
 )
 
-func TestCORSWithNoHostsAllowsNoOrigin(t *testing.T) {
-	h := corsMiddleware(config.Cors{AllowedHosts: []string{""}}).Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+func TestCORSWithNoOriginsAllowsNoOrigin(t *testing.T) {
+	h := corsMiddleware(config.Cors{AllowedOrigins: []string{""}}).Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("Origin", "https://evil.example")
 	rec := httptest.NewRecorder()
