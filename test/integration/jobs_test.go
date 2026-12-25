@@ -357,3 +357,22 @@ func TestPurgeDeletesOnlyDeadAndOrphanedJobsPastRetention(t *testing.T) {
 		{flakyKind.Name, false, true},
 	}, left)
 }
+
+func TestPurgeDeletesABacklogLargerThanOneBatch(t *testing.T) {
+	resetDB(t)
+	backlog := 2*jobs.PurgeBatchSize + 500
+	_, err := env.app.Pool.Exec(t.Context(),
+		`INSERT INTO job (kind, payload, attempts, updated_at)
+		 SELECT $1, '{}', 20, now() - interval '2 days' FROM generate_series(1, $2)`,
+		flakyKind.Name, backlog)
+	require.NoError(t, err)
+	_, err = env.app.Pool.Exec(t.Context(),
+		"INSERT INTO job (kind, payload, attempts) SELECT $1, '{}', 20 FROM generate_series(1, 3)", flakyKind.Name)
+	require.NoError(t, err)
+
+	worker := newWorker(t, 0, &flaky{})
+	purge := jobs.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, worker.Kinds, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, purge.Handle(t.Context(), nil))
+
+	assert.Equal(t, 3, rowCount(t, "job"), "only the dead jobs still inside the retention period are left")
+}

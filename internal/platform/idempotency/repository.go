@@ -48,11 +48,15 @@ func (idempotencyRepository) complete(ctx context.Context, q db.DBTX, key Key, r
 	}))
 }
 
-// purgeExpired deletes the keys older than ttl: they're expired, and a new request with one of them would take it
-// over anyway.
+// purgeExpired deletes up to batchSize of the keys older than ttl: they're expired, and a new request with one of
+// them would take it over anyway.
 //
 // Returns the number deleted.
-func (idempotencyRepository) purgeExpired(ctx context.Context, q db.DBTX, ttl time.Duration) (int64, error) {
-	n, err := db.New(q).PurgeIdempotencyKeys(ctx, ttl.Seconds())
+func (idempotencyRepository) purgeExpired(
+	ctx context.Context, q db.DBTX, ttl time.Duration, batchSize int32,
+) (int64, error) {
+	n, err := db.New(q).PurgeIdempotencyKeys(ctx, db.PurgeIdempotencyKeysParams{
+		TtlSeconds: ttl.Seconds(), BatchSize: batchSize,
+	})
 	return n, repository.Wrap(err)
 }

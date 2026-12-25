@@ -36,12 +36,14 @@ func (h *PurgeJobHandler) Interval() time.Duration { return time.Hour }
 
 // Handle implements jobs.Handler.
 func (h *PurgeJobHandler) Handle(ctx context.Context, _ json.RawMessage) error {
-	n, err := h.repo.purgeExpired(ctx, h.pool, h.ttl)
-	if err != nil {
-		return fmt.Errorf("purge idempotency keys: %w", err)
-	}
+	n, err := jobs.PurgeInBatches(ctx, func(ctx context.Context, batchSize int32) (int64, error) {
+		return h.repo.purgeExpired(ctx, h.pool, h.ttl, batchSize)
+	})
 	if n > 0 {
 		h.logger.InfoContext(ctx, "purged expired idempotency keys", slog.Int64("count", n))
+	}
+	if err != nil {
+		return fmt.Errorf("purge idempotency keys: %w", err)
 	}
 	return nil
 }
