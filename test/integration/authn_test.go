@@ -49,6 +49,16 @@ func TestFailedRefreshRequiresSigningInAgain(t *testing.T) {
 	}
 }
 
+func TestRefreshThatCantReachDiscordKeepsTheSession(t *testing.T) {
+	refresh := refreshOutageToken
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + sessionCookie(t, defaultTestUser, 2*time.Hour, &refresh)
+
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "the session hasn't expired, so it's still used")
+	assert.Empty(t, resp.Header.Values("Set-Cookie"), "not refreshed, so no new cookie")
+}
+
 func TestSessionFarFromExpiryKeepsItsCookie(t *testing.T) {
 	resp := newClient(t, defaultTestUser).do(http.MethodGet, "/todo-lists", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)

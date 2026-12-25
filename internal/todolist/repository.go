@@ -17,8 +17,8 @@ type Repository struct{}
 // NewRepository returns a Repository.
 func NewRepository() *Repository { return &Repository{} }
 
-// ListByIDs returns one page of the given lists, oldest first. Run it in a REPEATABLE READ transaction
-// (database.InReadSnapshot) so the count and the page come from one snapshot.
+// ListByIDs returns one page of the given lists, oldest first, then by id. Run it in a REPEATABLE READ
+// transaction (database.InReadSnapshot) so the count and the page come from one snapshot.
 func (r *Repository) ListByIDs(
 	ctx context.Context, q db.DBTX, ids []uuid.UUID, pageSize, page int,
 ) (domain.Page[TodoList], error) {
@@ -30,10 +30,13 @@ func (r *Repository) ListByIDs(
 	if err != nil {
 		return domain.Page[TodoList]{}, repository.Wrap(err)
 	}
+	if repository.PastLastPage(page, int(total), pageSize) {
+		return repository.NewPage([]TodoList{}, int(total), pageSize, page), nil
+	}
 	rows, err := queries.ListTodoListsByIDs(ctx, db.ListTodoListsByIDsParams{
 		Ids:       ids,
-		RowLimit:  int32(pageSize),                          //nolint:gosec // bounded by api.MaxPageSize
-		RowOffset: int32(repository.Offset(page, pageSize)), //nolint:gosec // bounded by the row count
+		RowLimit:  int32(pageSize), //nolint:gosec // bounded by api.MaxPageSize
+		RowOffset: int64(repository.Offset(page, pageSize)),
 	})
 	if err != nil {
 		return domain.Page[TodoList]{}, repository.Wrap(err)

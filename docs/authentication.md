@@ -24,12 +24,15 @@ The browser holds only the session's id, in a signed cookie.
 - **Lifetime.** A session expires with the user's Discord token. The cookie expires with the session (`Expires`), and is
   re-sent with the new expiry after a refresh.
 - **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
-  the refresh fails, or the session has no refresh token, the request is a 401 and the user signs in again.
+  Discord refuses the refresh, or the session has no refresh token, the request is a 401 and the user signs in again. If
+  Discord can't be reached, the request goes ahead with the current session, which hasn't expired yet, and the next
+  request tries again.
 
 ## Requiring a session
 
 A request to `/api/v1` or `/sessions` without a valid session gets a 401. It's checked before routing, so an unknown
-path or a wrong method is a 401 too.
+path or a wrong method is a 401 too. If Valkey can't be reached to read or save the session, the request is a 500, not
+a 401: the user is still signed in, and the outage shows up as server errors.
 
 The service never redirects to `/login`. A frontend sends the user there itself, because a redirect would take its
 `fetch` call to Discord's login page.
