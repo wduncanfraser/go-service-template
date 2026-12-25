@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/google/uuid"
+	openfga "github.com/openfga/go-sdk"
 	fgaclient "github.com/openfga/go-sdk/client"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -49,7 +50,11 @@ var _ Service = (*OpenFGAService)(nil)
 func NewOpenFGAService(
 	cfg config.OpenFGA, httpClient *http.Client, tracer trace.Tracer, logger *slog.Logger,
 ) (*OpenFGAService, error) {
-	client, err := fgaclient.NewSdkClient(&fgaclient.ClientConfiguration{ApiUrl: cfg.APIURL, HTTPClient: httpClient})
+	// No retries: a call is bounded by the HTTP client's one timeout. A failed call fails the request, and a job
+	// retries through the queue.
+	client, err := fgaclient.NewSdkClient(&fgaclient.ClientConfiguration{
+		ApiUrl: cfg.APIURL, HTTPClient: httpClient, RetryParams: &openfga.RetryParams{MaxRetry: 0, MinWaitInMs: 1},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("create openfga client: %w", err)
 	}
@@ -425,8 +430,11 @@ func (s *OpenFGAService) startSpan(
 }
 
 // finish records infrastructure failures on the span and logs them. ErrNotFound and *ForbiddenError
-// are normal permission outcomes, not errors.
+// are normal permission outcomes, not errors, and neither is a call stopped because the client went away.
 func (s *OpenFGAService) finish(ctx context.Context, span trace.Span, err error) error {
+	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+		return err
+	}
 	if errors.Is(err, ErrCheckFailed) || errors.Is(err, ErrWriteFailed) {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "openfga request failed")

@@ -5,7 +5,8 @@ traces go nowhere until you turn export on.
 
 ## Logs
 
-- **Format.** JSON from `log/slog` on stdout, one object per line. Each request ends with an access-log line.
+- **Format.** JSON from `log/slog` on stdout, one object per line. Each request ends with an access-log line. A request
+  whose client went away before the answer is logged and counted as a 499, not as a server error.
 - **Correlation.** Every line logged with a request's context carries its `request_id`, `trace_id` and `span_id`, so a
   trace leads straight to its logs and back. Log through `logger.*Context(ctx, ...)` to keep them attached.
 - **Request ids.** The request id is the client's `X-Request-Id` if it's well-formed (1–128 of

@@ -261,6 +261,14 @@ func (w *Worker) run(ctx context.Context, job claimedJob) {
 	defer span.End()
 
 	err := w.attempt(ctx, handler, job)
+	if err != nil && ctx.Err() != nil {
+		// Stopped at shutdown, not failed: it isn't recorded or counted, and another worker reclaims it once its
+		// lease passes.
+		w.logger.InfoContext(ctx, "job stopped at shutdown; it runs again after its lease",
+			slog.String("job_id", job.id.String()), slog.String("job_kind", job.kind))
+		span.SetStatus(codes.Error, "stopped at shutdown")
+		return
+	}
 	if err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		span.RecordError(err)

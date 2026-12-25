@@ -36,12 +36,14 @@ var ErrOAuth = errors.New("oauth processing failed")
 // response that couldn't be read.
 var ErrProviderUnavailable = errors.New("oauth provider unavailable")
 
-// classifyTokenError wraps an error from the token endpoint: a 4xx answer is a rejection (ErrOAuth),
-// anything else (no answer, 5xx) means the provider is unavailable.
+// classifyTokenError wraps an error from the token endpoint: a 400 or 401 answer, the statuses OAuth token
+// errors use, is a rejection (ErrOAuth). Anything else (no answer, a 429, a 5xx) means the provider is
+// unavailable.
 func classifyTokenError(err error) error {
 	var retrieve *oauth2.RetrieveError
 	rejected := errors.As(err, &retrieve) && retrieve.Response != nil &&
-		retrieve.Response.StatusCode < http.StatusInternalServerError
+		(retrieve.Response.StatusCode == http.StatusBadRequest ||
+			retrieve.Response.StatusCode == http.StatusUnauthorized)
 	if rejected {
 		return fmt.Errorf("%w: %w", ErrOAuth, err)
 	}
