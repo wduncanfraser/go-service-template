@@ -91,12 +91,22 @@ func (q *Queries) GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyPa
 }
 
 const purgeIdempotencyKeys = `-- name: PurgeIdempotencyKeys :execrows
-DELETE FROM idempotency_key WHERE created_at <= now() - make_interval(secs => $1::float8)
+DELETE FROM idempotency_key
+WHERE (user_id, key) IN (
+    SELECT user_id, key FROM idempotency_key
+    WHERE created_at <= now() - make_interval(secs => $1::float8)
+    LIMIT $2
+)
 `
 
-// PurgeIdempotencyKeys deletes the keys older than ttl_seconds.
-func (q *Queries) PurgeIdempotencyKeys(ctx context.Context, ttlSeconds float64) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeIdempotencyKeys, ttlSeconds)
+type PurgeIdempotencyKeysParams struct {
+	TtlSeconds float64 `db:"ttl_seconds"`
+	BatchSize  int32   `db:"batch_size"`
+}
+
+// PurgeIdempotencyKeys deletes up to batch_size of the keys older than ttl_seconds.
+func (q *Queries) PurgeIdempotencyKeys(ctx context.Context, arg PurgeIdempotencyKeysParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeIdempotencyKeys, arg.TtlSeconds, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}

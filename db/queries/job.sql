@@ -38,11 +38,16 @@ SET run_at = now() + make_interval(secs => @delay_seconds::float8),
     attempts = CASE WHEN @reset_attempts::bool THEN 0 ELSE attempts END
 WHERE id = @id AND locked_until = @locked_until;
 
--- PurgeJobs deletes jobs untouched for older_than_seconds that are dead, or of a kind no handler runs.
+-- PurgeJobs deletes up to batch_size of the jobs untouched for older_than_seconds that are dead, or of a kind no
+-- handler runs.
 -- name: PurgeJobs :execrows
 DELETE FROM job
-WHERE updated_at < now() - make_interval(secs => @older_than_seconds::float8)
-  AND (attempts >= max_attempts OR kind <> ALL(@registered_kinds::text[]));
+WHERE id IN (
+    SELECT id FROM job
+    WHERE updated_at < now() - make_interval(secs => @older_than_seconds::float8)
+      AND (attempts >= max_attempts OR kind <> ALL(@registered_kinds::text[]))
+    LIMIT @batch_size
+);
 
 -- JobStats is the queue's state per kind: jobs due and unclaimed, dead jobs, and how long the oldest due job
 -- has waited past its run_at (0 when none is due).
