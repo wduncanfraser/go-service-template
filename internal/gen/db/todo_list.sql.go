@@ -73,7 +73,7 @@ func (q *Queries) GetTodoList(ctx context.Context, id uuid.UUID) (TodoList, erro
 }
 
 const getTodoListForUpdate = `-- name: GetTodoListForUpdate :one
-SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list WHERE id = $1 FOR UPDATE
+SELECT id, name, description, created_by_user_id, created_at, updated_at, version FROM todo_list WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) GetTodoListForUpdate(ctx context.Context, id uuid.UUID) (TodoList, error) {

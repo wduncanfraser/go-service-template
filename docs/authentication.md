@@ -26,11 +26,13 @@ The browser holds only the session's id, in a signed cookie.
 - **Lifetime.** A session expires with the user's Discord token. The cookie expires with the session (`Expires`), and is
   re-sent with the new expiry after a refresh.
 - **Refresh.** Within a day of expiry, the next request refreshes the tokens with Discord and re-sends the cookie. If
-  Discord refuses the refresh (a 400 or 401 answer), the request is a 401 and the user signs in again. A session with no
-  refresh token is used until it expires, then the user signs in again. If Discord can't be reached, or answers with
-  anything else (a 429 included) or without an expiry, the request goes ahead with the current session, which hasn't
-  expired yet, and the next request tries again. A refresh that has started finishes even if the request is cancelled:
-  Discord may already have replaced the refresh token.
+  Discord refuses the refresh (a 400 or 401 answer), the request is a 401 and the user signs in again. The refused
+  session isn't deleted: it stays until it expires or the user signs in again, and each request with it tries the
+  refresh again. Deleting it could end a session another request has just refreshed. A session with no refresh token is
+  used until it expires, then the user signs in again. If Discord can't be reached, or answers with anything else (a 429
+  included) or without an expiry, the request goes ahead with the current session, which hasn't expired yet, and the
+  next request tries again. A refresh that has started finishes even if the request is cancelled: Discord may already
+  have replaced the refresh token.
 - **Logout during a refresh.** A refresh stores the new session only if the stored one still has the refresh token it
   used. A logout while a refresh is under way therefore holds: the refresh's request is a 401, and the session isn't
   brought back.

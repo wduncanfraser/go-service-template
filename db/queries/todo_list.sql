@@ -13,7 +13,7 @@ LIMIT @row_limit OFFSET sqlc.arg(row_offset)::bigint;
 SELECT * FROM todo_list WHERE id = @id;
 
 -- name: GetTodoListForUpdate :one
-SELECT * FROM todo_list WHERE id = @id FOR UPDATE;
+SELECT * FROM todo_list WHERE id = @id FOR NO KEY UPDATE;
 
 -- InsertTodoList creates a list at version 1. An existing id is a constraint violation, never an overwrite.
 -- name: InsertTodoList :one

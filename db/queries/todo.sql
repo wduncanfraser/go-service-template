@@ -10,7 +10,7 @@
 SELECT * FROM todo WHERE id = @id AND todo_list_id = @todo_list_id;
 
 -- name: GetTodoForUpdate :one
-SELECT * FROM todo WHERE id = @id AND todo_list_id = @todo_list_id FOR UPDATE;
+SELECT * FROM todo WHERE id = @id AND todo_list_id = @todo_list_id FOR NO KEY UPDATE;
 
 -- InsertTodo creates a todo at version 1. An existing id is a constraint violation, never an overwrite.
 -- name: InsertTodo :one
