@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -11,9 +12,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/core/api"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 )
@@ -47,6 +50,78 @@ func TestFailedRefreshRequiresSigningInAgain(t *testing.T) {
 		resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
 		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	}
+}
+
+func TestRefusedRefreshUsesASessionAnotherRequestRefreshed(t *testing.T) {
+	refresh := "raced-refresh-token"
+	value := sessionCookie(t, defaultTestUser, 2*time.Hour, &refresh)
+	key, err := env.cfg.Authentication.SigningKey()
+	require.NoError(t, err)
+	id, ok := authn.NewSigner(key).Verify(value)
+	require.True(t, ok)
+
+	// Another request refreshes the session first, so the provider refuses this one's now-used token.
+	rotated := "rotated-refresh-token"
+	winner := authn.UserSession{
+		UserID: defaultTestUser, AccessToken: "winner-access-token", RefreshToken: &rotated,
+		Expiration: time.Now().Add(7 * 24 * time.Hour),
+	}
+	store := authn.NewSessionStore(env.app.Redis)
+	beforeRefusingRefresh.Store(refresh, func() { _ = store.Write(context.Background(), id, winner) })
+	t.Cleanup(func() { beforeRefusingRefresh.Delete(refresh) })
+
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + value
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var reissued *http.Cookie
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == testCookieName {
+			reissued = cookie
+		}
+	}
+	require.NotNil(t, reissued, "cookie re-issued with the winner's expiry")
+	assert.WithinDuration(t, winner.Expiration, reissued.Expires, time.Second)
+
+	stored, err := store.Read(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, "winner-access-token", stored.AccessToken, "the winner's session is kept, not overwritten")
+}
+
+func TestSessionIndexExpiresWithTheLastSession(t *testing.T) {
+	ctx := t.Context()
+	user := "index-user-" + uuid.NewString()
+	index := "user:" + user + ":sessions"
+	store := authn.NewSessionStore(env.app.Redis)
+	write := func(id string, ttl time.Duration) time.Time {
+		expiration := time.Now().Add(ttl)
+		require.NoError(t, store.Write(ctx, id, authn.UserSession{UserID: user, Expiration: expiration}))
+		return expiration
+	}
+	indexExpiry := func() time.Time {
+		ms, err := env.app.Redis.PExpireTime(ctx, index).Result()
+		require.NoError(t, err)
+		require.Positive(t, ms, "the index has an expiry")
+		return time.UnixMilli(int64(ms / time.Millisecond))
+	}
+
+	first := write("first", time.Hour)
+	assert.WithinDuration(t, first, indexExpiry(), time.Millisecond)
+
+	later := write("later", 2*time.Hour)
+	assert.WithinDuration(t, later, indexExpiry(), time.Millisecond, "a later session extends it")
+
+	write("earlier", 30*time.Minute)
+	assert.WithinDuration(t, later, indexExpiry(), time.Millisecond, "an earlier one doesn't shorten it")
+
+	// An expired entry, as left by a session that ended without signing out, is removed by the next write.
+	require.NoError(t, env.app.Redis.ZAdd(ctx, index, redis.Z{
+		Score: float64(time.Now().Add(-time.Minute).UnixMilli()), Member: "expired",
+	}).Err())
+	write("next", time.Hour)
+	members, err := env.app.Redis.ZRange(ctx, index, 0, -1).Result()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"first", "later", "earlier", "next"}, members)
 }
 
 func TestRefreshThatCantReachDiscordKeepsTheSession(t *testing.T) {
