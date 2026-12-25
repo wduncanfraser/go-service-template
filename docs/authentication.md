@@ -43,3 +43,20 @@ The service never redirects to `/login`. A frontend sends the user there itself,
 
 Signing in locally needs a Discord application; see [Running Locally](../README.md#running-locally). The cookie,
 provider and redirect settings are in [Configuration](../README.md#configuration).
+
+## Replacing sign-in
+
+Discord and server-side sessions are an example. A service behind a central OpenID Connect (OIDC) provider might check a
+JWT on each request instead, or leave that to a gateway. The rest of the service doesn't depend on the mechanism.
+
+- **What stays.** Every protected request is authenticated before routing, and one that isn't gets a 401 Problem.
+  `Authenticator.RequireSession` (`internal/authn/handler.go`) puts the session on the request's context, and handlers
+  take the user's id from it with `authn.RequireUserID`. Services and authorization checks see only that id.
+- **What changes.** Replace `RequireSession` with a middleware that verifies the token (with go-oidc's verifier, for
+  example) and puts the user's id on the context, and point `RequireUserID` at it. The middleware is wired in
+  `internal/app/router.go`, and the authenticator built in `internal/app/app.go`. Change the contract's `SessionCookie`
+  security scheme to match (`type: http` with `scheme: bearer`, for a JWT).
+- **What goes away with JWTs.** The Discord client, the session store, the session cookie and its settings, and
+  `/login`, `/callback`, `/logout` and `/sessions`. Sessions are the only use of Valkey, so it goes too.
+- **User ids.** OpenFGA's relationships name users by id. If the new provider's ids (a JWT's `sub`) differ from
+  Discord's, the existing relationships need migrating.
