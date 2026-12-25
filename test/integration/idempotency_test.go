@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -148,10 +147,15 @@ func TestIdempotencyKeysAreScopedToTheirUser(t *testing.T) {
 func TestIdempotencyFailedRequestIsNotRemembered(t *testing.T) {
 	resetDB(t)
 	c := newClient(t, defaultTestUser)
-	listID := c.post("/todo-lists", groceries, nil).listID(t)
+	gone := c.post("/todo-lists", groceries, nil).listID(t)
+	listID := c.post("/todo-lists", `{"name":"Hardware"}`, nil).listID(t)
+	// Only the row: its tuples stay, so the permission check passes, the key is claimed, and the insert fails.
+	execSQL(t, "DELETE FROM todo_list WHERE id = '"+gone+"'")
 	key := "key-1"
 
-	assert.Equal(t, http.StatusNotFound, c.post("/todo-lists/"+uuid.NewString()+"/todos", `{"name":"Milk"}`, &key).status)
+	assert.Equal(t, http.StatusNotFound, c.post("/todo-lists/"+gone+"/todos", `{"name":"Milk"}`, &key).status)
+	assert.Equal(t, 0, rowCount(t, "idempotency_key"))
+	// A remembered key would make this, another path, a reused key.
 	assert.Equal(t, http.StatusCreated, c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key).status)
 	assert.Equal(t, 1, rowCount(t, "todo"))
 }
