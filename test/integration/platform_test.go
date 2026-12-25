@@ -121,6 +121,29 @@ func TestLockWaitsForTheHolderToCommit(t *testing.T) {
 	assert.Equal(t, "after", result.row.Name, "the waiter reads the committed row")
 }
 
+// A todo insert's foreign key check takes FOR KEY SHARE on its list until it commits; the update lock doesn't wait
+// for it.
+func TestLockDoesNotWaitOnATodoBeingCreated(t *testing.T) {
+	resetDB(t)
+	ctx := context.Background()
+	id := uuid.New()
+	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "list", CreatedByUserID: "u"})
+	require.NoError(t, err)
+
+	creating, err := env.app.Pool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = creating.Rollback(ctx) }()
+	_, err = creating.Exec(ctx, "SELECT 1 FROM todo_list WHERE id = $1 FOR KEY SHARE", id)
+	require.NoError(t, err)
+
+	_, err = database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
+		require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
+		row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
+		return row, repository.Wrap(err)
+	})
+	assert.NoError(t, err)
+}
+
 func TestLockTimeout(t *testing.T) {
 	resetDB(t)
 	ctx := context.Background()

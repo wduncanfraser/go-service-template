@@ -9,7 +9,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 )
 
-// DefaultLockTimeout bounds how long a SELECT ... FOR UPDATE waits for a row lock.
+// DefaultLockTimeout bounds how long a SELECT ... FOR NO KEY UPDATE waits for a row lock.
 const DefaultLockTimeout = 5 * time.Second
 
 // TotalPages is the number of pages needed for totalRows at pageSize (pageSize must be > 0).
