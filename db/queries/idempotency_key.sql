@@ -19,6 +19,11 @@ SELECT fingerprint, response_status, response_body FROM idempotency_key WHERE us
 UPDATE idempotency_key SET response_status = @response_status, response_body = @response_body
 WHERE user_id = @user_id AND key = @key;
 
--- PurgeIdempotencyKeys deletes the keys older than ttl_seconds.
+-- PurgeIdempotencyKeys deletes up to batch_size of the keys older than ttl_seconds.
 -- name: PurgeIdempotencyKeys :execrows
-DELETE FROM idempotency_key WHERE created_at <= now() - make_interval(secs => @ttl_seconds::float8);
+DELETE FROM idempotency_key
+WHERE (user_id, key) IN (
+    SELECT user_id, key FROM idempotency_key
+    WHERE created_at <= now() - make_interval(secs => @ttl_seconds::float8)
+    LIMIT @batch_size
+);

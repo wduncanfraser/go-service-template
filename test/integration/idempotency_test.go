@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
 	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
+	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 )
 
 const groceries = `{"name":"Groceries"}`
@@ -226,6 +228,24 @@ func TestIdempotencyExpiredKeyIsTakenOverAndPurged(t *testing.T) {
 	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	assert.Equal(t, []string{"live"}, keys)
+}
+
+func TestIdempotencyPurgeDeletesABacklogLargerThanOneBatch(t *testing.T) {
+	resetDB(t)
+	backlog := 2*jobs.PurgeBatchSize + 500
+	_, err := env.app.Pool.Exec(t.Context(),
+		`INSERT INTO idempotency_key (user_id, key, fingerprint, created_at)
+		 SELECT 'user', 'expired-' || n, 'f', now() - interval '25 hours' FROM generate_series(1, $1) AS n`,
+		backlog)
+	require.NoError(t, err)
+	_, err = env.app.Pool.Exec(t.Context(),
+		"INSERT INTO idempotency_key (user_id, key, fingerprint) SELECT 'user', 'live-' || n, 'f' FROM generate_series(1, 3) AS n")
+	require.NoError(t, err)
+
+	purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, purge.Handle(t.Context(), nil))
+
+	assert.Equal(t, 3, rowCount(t, "idempotency_key"), "only the live keys are left")
 }
 
 func TestIdempotencyKeyLengthIsValidated(t *testing.T) {

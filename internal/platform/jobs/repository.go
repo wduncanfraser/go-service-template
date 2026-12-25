@@ -79,14 +79,15 @@ func (jobRepository) stats(ctx context.Context, q db.DBTX) ([]kindStats, error) 
 	return stats, nil
 }
 
-// purge deletes jobs untouched for olderThan that are dead, or whose kind isn't one of registeredKinds.
+// purge deletes up to batchSize of the jobs untouched for olderThan that are dead, or whose kind isn't one of
+// registeredKinds.
 //
 // Returns the number deleted.
 func (jobRepository) purge(
-	ctx context.Context, q db.DBTX, registeredKinds []string, olderThan time.Duration,
+	ctx context.Context, q db.DBTX, registeredKinds []string, olderThan time.Duration, batchSize int32,
 ) (int64, error) {
 	n, err := db.New(q).PurgeJobs(ctx, db.PurgeJobsParams{
-		OlderThanSeconds: olderThan.Seconds(), RegisteredKinds: registeredKinds,
+		OlderThanSeconds: olderThan.Seconds(), RegisteredKinds: registeredKinds, BatchSize: batchSize,
 	})
 	return n, repository.Wrap(err)
 }

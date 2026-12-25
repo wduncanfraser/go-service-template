@@ -153,18 +153,24 @@ func (q *Queries) JobStats(ctx context.Context) ([]JobStatsRow, error) {
 
 const purgeJobs = `-- name: PurgeJobs :execrows
 DELETE FROM job
-WHERE updated_at < now() - make_interval(secs => $1::float8)
-  AND (attempts >= max_attempts OR kind <> ALL($2::text[]))
+WHERE id IN (
+    SELECT id FROM job
+    WHERE updated_at < now() - make_interval(secs => $1::float8)
+      AND (attempts >= max_attempts OR kind <> ALL($2::text[]))
+    LIMIT $3
+)
 `
 
 type PurgeJobsParams struct {
 	OlderThanSeconds float64  `db:"older_than_seconds"`
 	RegisteredKinds  []string `db:"registered_kinds"`
+	BatchSize        int32    `db:"batch_size"`
 }
 
-// PurgeJobs deletes jobs untouched for older_than_seconds that are dead, or of a kind no handler runs.
+// PurgeJobs deletes up to batch_size of the jobs untouched for older_than_seconds that are dead, or of a kind no
+// handler runs.
 func (q *Queries) PurgeJobs(ctx context.Context, arg PurgeJobsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, purgeJobs, arg.OlderThanSeconds, arg.RegisteredKinds)
+	result, err := q.db.Exec(ctx, purgeJobs, arg.OlderThanSeconds, arg.RegisteredKinds, arg.BatchSize)
 	if err != nil {
 		return 0, err
 	}
