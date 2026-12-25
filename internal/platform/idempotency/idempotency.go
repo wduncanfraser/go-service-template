@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,12 +30,12 @@ type Key struct {
 	Fingerprint string
 }
 
-// Fingerprint is the hex SHA-256 of "METHOD path\nbody": the request path without its query string, and the body's
-// bytes as sent. A retry must match it byte for byte, so the same body re-encoded (other whitespace, other member
-// order) is a different request.
+// Fingerprint is the hex SHA-256 of "METHOD path\nbody": the request path without its query string, in lower case (an
+// id may be spelled in either), and the body's bytes as sent. A retry must match it byte for byte, so the same body
+// re-encoded (other whitespace, other member order) is a different request.
 func Fingerprint(method, path string, body []byte) string {
 	h := sha256.New()
-	h.Write([]byte(method + " " + path + "\n"))
+	h.Write([]byte(method + " " + strings.ToLower(path) + "\n"))
 	h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
 }

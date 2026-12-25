@@ -161,6 +161,7 @@ func TestParseIfMatch(t *testing.T) {
 		{"* is any version", header("*"), []int64{1, 42}, nil},
 		{"a list of tags, whatever the spacing", header(` "1" ,"3",  "7"`), []int64{1, 3, 7}, []int64{2}},
 		{"comparison is strong, so a weak tag never matches", header(`W/"3", "4"`), []int64{4}, []int64{3}},
+		{"comparison is of the whole tag", header(`"01", "+1", "-0"`), nil, []int64{0, 1}},
 		{"a tag that isn't a version never matches", header(`"abc"`), nil, []int64{1}},
 	}
 	for _, c := range cases {
