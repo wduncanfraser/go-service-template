@@ -81,7 +81,7 @@ func (q *Queries) GetTodo(ctx context.Context, arg GetTodoParams) (Todo, error) 
 }
 
 const getTodoForUpdate = `-- name: GetTodoForUpdate :one
-SELECT id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id, version FROM todo WHERE id = $1 AND todo_list_id = $2 FOR UPDATE
+SELECT id, name, completed_at, created_at, updated_at, created_by_user_id, todo_list_id, version FROM todo WHERE id = $1 AND todo_list_id = $2 FOR NO KEY UPDATE
 `
 
 type GetTodoForUpdateParams struct {

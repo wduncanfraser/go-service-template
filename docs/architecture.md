@@ -47,9 +47,9 @@ panics. An unknown error becomes a 500 with a generic message. The cause is logg
 - **Consistent pages.** A paged listing runs its count and page queries in `database.InReadSnapshot`, a
   `REPEATABLE READ READ ONLY` transaction. Under Postgres's default isolation, each statement sees its own snapshot, so
   a write committed between the two queries could make the total disagree with the rows.
-- **Locks.** An update reads its row with `FOR UPDATE`, waiting at most 5 seconds for the lock
-  (`SET LOCAL lock_timeout`, through `repository.SetLocalLockTimeout`). A wait that times out is `ErrLockTimeout`, and
-  the request a 500, rather than a request holding a pool connection indefinitely.
+- **Locks.** An update reads its row with `FOR NO KEY UPDATE` ([Concurrency](concurrency.md#how-it-works)), waiting at
+  most 5 seconds for the lock (`SET LOCAL lock_timeout`, through `repository.SetLocalLockTimeout`). A wait that times
+  out is `ErrLockTimeout`, and the request a 500, rather than a request holding a pool connection indefinitely.
 
 ## Business rules
 
