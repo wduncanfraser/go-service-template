@@ -2,6 +2,7 @@ package todo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -102,6 +103,11 @@ func (s *Service) Create(
 	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[Todo], error) {
 		return idempotency.Run(ctx, s.idem, tx, idem, func() (Todo, error) {
 			saved, err := s.repo.Insert(ctx, tx, in.toSave(listID, userID))
+			if errors.Is(err, repository.ErrConstraintViolation) {
+				// A todo's only constraints are its generated id and its list's foreign key: the list was deleted
+				// after the check, before its tuples were.
+				return Todo{}, &ListNotFoundError{ID: listID}
+			}
 			if err != nil {
 				return Todo{}, err
 			}

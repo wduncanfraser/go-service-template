@@ -59,7 +59,8 @@ func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry)
 	return pool, nil
 }
 
-// InTx runs fn in a transaction, committing if it returns a nil error and rolling back otherwise.
+// InTx runs fn in a transaction, committing if it returns a nil error and rolling back otherwise, including when
+// fn panics.
 //
 // A returned error is the rollback signal. fn's error is returned unwrapped so callers can match it
 // with errors.Is/As.
@@ -86,6 +87,9 @@ func inTx[T any](ctx context.Context, pool DB, opts pgx.TxOptions, fn func(tx pg
 	if err != nil {
 		return zero, fmt.Errorf("begin transaction: %w", err)
 	}
+	// A panic in fn skips the rollback below; without this, the connection would never return to the pool. After a
+	// commit or a rollback it does nothing.
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	result, err := fn(tx)
 	if err != nil {
 		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
