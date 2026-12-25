@@ -117,8 +117,8 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
 
 1. `otelhttp` (server span)
 2. `RequestID`
-3. `Recover`
-4. `AccessLog`
+3. `AccessLog`
+4. `Recover` (inside the access log, so a panicked request is logged with its 500; the panic is logged with its stack)
 5. CORS
 6. Route tracking
 7. For `/api/v1/*` only: `authn.RequireSession` (401 Problem without a session, refreshes sessions near expiry), then
@@ -155,8 +155,11 @@ job commits with the change; it's the only part of the queue they use. A `jobs.H
 are the deployment settings); pass it to `jobs.NewWorker` in `internal/app/app.go`. Handlers must be idempotent
 (at-least-once: a lost lease reruns one). A non-zero `Interval` makes a kind recurring (one row, rescheduled after each
 run). `App.Run` runs the workers, which sample the queue into the `jobs.due`/`jobs.dead`/`jobs.lag` gauges;
-`JOBS_WORKERS=0` runs none (integration tests call `runDueJobs(t)` instead). Semantics are in
-`docs/background-jobs.md`.
+`JOBS_WORKERS=0` runs none (integration tests call `runDueJobs(t)` instead). After a failed claim a loop waits twice as
+long each time, up to 30 s (`maxClaimBackoff`). Jobs run on their own context: at shutdown they get
+`SERVER_SHUTDOWN_TIMEOUT`, then `App.Run` cancels the ones still running (their leases let another worker reclaim
+them). `App.Close` stops waiting for borrowed pool connections after 5 s, then closes Redis and flushes telemetry.
+Semantics are in `docs/background-jobs.md`.
 
 ### Idempotency keys (`internal/platform/idempotency`)
 

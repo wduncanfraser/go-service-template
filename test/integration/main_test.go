@@ -179,12 +179,17 @@ func startInfrastructure(ctx context.Context) error {
 // newApp builds a service against the shared infrastructure. tp is an optional tracer provider for
 // tests that assert on spans.
 func newApp(ctx context.Context, tp trace.TracerProvider) (*app.App, error) {
+	return newAppWith(ctx, env.cfg, tp)
+}
+
+// newAppWith builds another instance of the service with cfg, against the shared infrastructure.
+func newAppWith(ctx context.Context, cfg config.Config, tp trace.TracerProvider) (*app.App, error) {
 	tel, err := telemetry.NewForTest(tp)
 	if err != nil {
 		return nil, err
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return app.New(ctx, env.cfg, tel, logger, app.WithDiscordEndpoints(authn.DiscordEndpoints{
+	return app.New(ctx, cfg, tel, logger, app.WithDiscordEndpoints(authn.DiscordEndpoints{
 		Authorize: env.discord.URL + "/authorize",
 		Token:     env.discord.URL + "/token",
 		Identity:  env.discord.URL + "/@me",

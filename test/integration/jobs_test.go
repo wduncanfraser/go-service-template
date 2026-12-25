@@ -132,7 +132,7 @@ func TestStartedWorkersRunEnqueuedJobsUntilStopped(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
-		worker.Run(ctx)
+		worker.Run(ctx, context.WithoutCancel(ctx))
 		close(done)
 	}()
 

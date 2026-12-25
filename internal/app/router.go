@@ -102,9 +102,7 @@ func newRouter(d routerDeps) (http.Handler, error) {
 
 	h := otelhttp.RouteMiddleware(mux)
 	h = corsMiddleware(d.cfg.Cors).Handler(h)
-	h = httpx.AccessLog(d.logger)(h)
-	h = httpx.Recover(d.logger, errs.WriteServerError)(h)
-	h = httpx.RequestID(h)
+	h = edge(h, d.logger, errs.WriteServerError)
 	h = otelhttp.NewHandler(h, "http.server",
 		otelhttp.WithTracerProvider(d.telemetry.TracerProvider),
 		otelhttp.WithMeterProvider(d.telemetry.MeterProvider),
@@ -249,4 +247,12 @@ func swaggerUI(w http.ResponseWriter, _ *http.Request) {
 func swaggerSpec(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/yaml")
 	_, _ = w.Write(apispec.TodoYAML)
+}
+
+// edge wraps h in the middleware every request passes through: the request id, then the access log, then panic
+// recovery. Recovery sits inside the access log, so a panicked request is still logged, with its 500.
+func edge(h http.Handler, logger *slog.Logger, serverError http.HandlerFunc) http.Handler {
+	h = httpx.Recover(logger, serverError)(h)
+	h = httpx.AccessLog(logger)(h)
+	return httpx.RequestID(h)
 }
