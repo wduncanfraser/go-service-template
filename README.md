@@ -33,7 +33,7 @@ Tool versions (oapi-codegen, sqlc, golangci-lint, govulncheck, gotestsum) are pi
 
 ```
 cmd/server/            entrypoint: config → logging → telemetry → app.New → Run
-api/                   bundled OpenAPI spec (embedded for /swagger and request validation)
+api/                   bundled OpenAPI spec (embedded for request validation)
 internal/
   app/                 wiring (app.go) and the HTTP router + middleware chain (router.go)
   config/              env-var config
@@ -73,8 +73,8 @@ docs/                  topic documentation (below)
 
 Or run everything, the service included, with `docker compose up`. Compose won't start the service without `.env`.
 
-The service listens on `http://localhost:8080`, with Swagger UI at `/swagger`. Traces are recorded but exported nowhere
-by default; [Observability](docs/observability.md#tracing) shows how to send them to an OTLP backend.
+The service listens on `http://localhost:8080`. Traces are recorded but exported nowhere by default;
+[Observability](docs/observability.md#tracing) shows how to send them to an OTLP backend.
 
 ## Build & Test Commands
 

@@ -124,11 +124,34 @@ func (a *Authenticator) validSession(w http.ResponseWriter, r *http.Request) (Us
 	if err != nil {
 		return a.afterRefusedRefresh(w, r, id, session, err)
 	}
-	if err := a.store.Write(refreshCtx, id, refreshed); err != nil {
+	// Stored only if the session still has the refresh token this refresh used, so a logout during it holds.
+	replaced, err := a.store.ReplaceRefreshed(refreshCtx, id, *session.RefreshToken, refreshed)
+	if err != nil {
 		return UserSession{}, false, fmt.Errorf("store refreshed session: %w", err)
+	}
+	if !replaced {
+		return a.afterChangedDuringRefresh(w, r, id, session)
 	}
 	a.setSessionCookie(w, id, refreshed.Expiration)
 	return refreshed, true, nil
+}
+
+// afterChangedDuringRefresh handles a refresh whose session changed before it could be stored: a logout deleted it,
+// so there's no session, or another request refreshed it first, so that one is used.
+func (a *Authenticator) afterChangedDuringRefresh(
+	w http.ResponseWriter, r *http.Request, id string, session UserSession,
+) (UserSession, bool, error) {
+	ctx := r.Context()
+	stored, err := a.store.Read(ctx, id)
+	if errors.Is(err, ErrSessionNotFound) {
+		a.logger.InfoContext(ctx, "session ended during its refresh", slog.String("user_id", session.UserID))
+		return UserSession{}, false, nil
+	}
+	if err != nil {
+		return UserSession{}, false, fmt.Errorf("read session: %w", err)
+	}
+	a.setSessionCookie(w, id, stored.Expiration)
+	return stored, true, nil
 }
 
 // afterRefusedRefresh handles a refresh the provider refused. Several requests can refresh one session at once,

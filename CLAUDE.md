@@ -31,7 +31,7 @@ docker compose up db valkey dbmate openfga-migrate openfga fga-provision
 make run
 ```
 
-Or `docker compose up` for the full stack. App on `http://localhost:8080`, Swagger UI at `/swagger`.
+Or `docker compose up` for the full stack. App on `http://localhost:8080`.
 
 ## Relationship to the other templates
 
@@ -126,7 +126,7 @@ Errors follow idiomatic `(T, error)`; nothing panics for control flow.
    body), then `idempotency.FingerprintRequests` (for a request with an `Idempotency-Key`), then the generated strict
    handler
 
-The authn routes, `/health/live`, `/health/ready`, `/metrics` and `/swagger` are mounted outside `/api/v1`.
+The authn routes, `/health/live`, `/health/ready` and `/metrics` are mounted outside `/api/v1`.
 
 ### Authorization (OpenFGA / ReBAC)
 

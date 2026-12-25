@@ -381,3 +381,52 @@ func TestGetLogoutDoesNotEndTheSession(t *testing.T) {
 	after := c.do(http.MethodGet, "/todo-lists", nil, nil)
 	assert.Equal(t, http.StatusOK, after.StatusCode, "the session is still there")
 }
+
+// slowRefreshSession stores a session near expiry with slowRefreshToken and returns its id and cookie value. The
+// stand-in runs hook while it handles the session's refresh.
+func slowRefreshSession(t *testing.T, hook func(store *authn.SessionStore, id string)) (string, string) {
+	t.Helper()
+	refresh := slowRefreshToken
+	value := sessionCookie(t, defaultTestUser, 2*time.Hour, &refresh)
+	key, err := env.cfg.Authentication.SigningKey()
+	require.NoError(t, err)
+	id, ok := authn.NewSigner(key).Verify(value)
+	require.True(t, ok)
+	store := authn.NewSessionStore(env.app.Redis)
+	beforeAnsweringRefresh.Store(slowRefreshToken, func() { hook(store, id) })
+	t.Cleanup(func() { beforeAnsweringRefresh.Delete(slowRefreshToken) })
+	return id, value
+}
+
+func TestLogoutDuringARefreshHolds(t *testing.T) {
+	id, value := slowRefreshSession(t, func(store *authn.SessionStore, id string) {
+		_ = store.Invalidate(context.Background(), id)
+	})
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + value
+
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.Empty(t, resp.Header.Values("Set-Cookie"), "the session isn't re-issued")
+	_, err := authn.NewSessionStore(env.app.Redis).Read(t.Context(), id)
+	assert.ErrorIs(t, err, authn.ErrSessionNotFound, "the refresh doesn't bring the session back")
+}
+
+func TestRefreshFinishingAfterAnotherUsesThatSession(t *testing.T) {
+	other := "other-refresh-token"
+	winner := authn.UserSession{
+		UserID: defaultTestUser, AccessToken: "other-access-token", RefreshToken: &other,
+		Expiration: time.Now().Add(7 * 24 * time.Hour),
+	}
+	id, value := slowRefreshSession(t, func(store *authn.SessionStore, id string) {
+		_ = store.Write(context.Background(), id, winner)
+	})
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + value
+
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	stored, err := authn.NewSessionStore(env.app.Redis).Read(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, "other-access-token", stored.AccessToken, "the other request's session is kept")
+}
