@@ -22,6 +22,12 @@ func Offset(page, pageSize int) int {
 	return (page - 1) * pageSize
 }
 
+// PastLastPage reports whether page is beyond the last page of totalRows: a page with no rows, whose
+// offset is never computed, so it can't overflow however large page is.
+func PastLastPage(page, totalRows, pageSize int) bool {
+	return page > TotalPages(totalRows, pageSize)
+}
+
 // EmptyPage is a page with no rows, for callers known in advance to have access to nothing.
 func EmptyPage[T any](pageSize, page int) domain.Page[T] {
 	return domain.Page[T]{Data: []T{}, PageNumber: page, PageSize: pageSize}

@@ -77,11 +77,14 @@ func (r *Repository) listPaged(
 	if err := q.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
 		return domain.Page[Todo]{}, repository.Wrap(err)
 	}
+	if repository.PastLastPage(page, total, pageSize) {
+		return repository.NewPage([]Todo{}, total, pageSize, page), nil
+	}
 
 	pageSQL, pageArgs, err := psql.Select(todoColumns...).From("todo").Where(where).
-		OrderBy("created_at ASC").
+		OrderBy("created_at ASC", "id ASC").
 		Limit(uint64(pageSize)).                           //nolint:gosec // bounded by api.MaxPageSize
-		Offset(uint64(repository.Offset(page, pageSize))). //nolint:gosec // page >= 1, checked by the handler
+		Offset(uint64(repository.Offset(page, pageSize))). //nolint:gosec // an existing page: 0 <= offset < total
 		ToSql()
 	if err != nil {
 		return domain.Page[Todo]{}, fmt.Errorf("build page query: %w", err)
