@@ -1,6 +1,7 @@
 package authn
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -109,7 +110,11 @@ func (a *Authenticator) validSession(w http.ResponseWriter, r *http.Request) (Us
 		// It can't be refreshed, but it's valid until it expires; the store drops it then.
 		return session, a.now().Before(session.Expiration), nil
 	}
-	refreshed, err := a.provider.Refresh(ctx, session)
+	// A refresh that has started finishes even if the client goes away: Discord may already have replaced the
+	// refresh token, and only the stored session has the new one. The HTTP client's and the store's timeouts
+	// bound it.
+	refreshCtx := context.WithoutCancel(ctx)
+	refreshed, err := a.provider.Refresh(refreshCtx, session)
 	if errors.Is(err, ErrProviderUnavailable) {
 		// The session hasn't expired (its record would be gone): keep using it, and retry next time.
 		a.logger.WarnContext(ctx, "token refresh unavailable, keeping the current session",
@@ -119,7 +124,7 @@ func (a *Authenticator) validSession(w http.ResponseWriter, r *http.Request) (Us
 	if err != nil {
 		return a.afterRefusedRefresh(w, r, id, session, err)
 	}
-	if err := a.store.Write(ctx, id, refreshed); err != nil {
+	if err := a.store.Write(refreshCtx, id, refreshed); err != nil {
 		return UserSession{}, false, fmt.Errorf("store refreshed session: %w", err)
 	}
 	a.setSessionCookie(w, id, refreshed.Expiration)

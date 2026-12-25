@@ -35,7 +35,8 @@ tests apply the same migrations with the dbmate Go library, versioned in `go.mod
 
 - **What happens.** On `SIGTERM` the service stops taking new requests. In-flight requests and running jobs get
   `SERVER_SHUTDOWN_TIMEOUT` (15 seconds) to finish. A job still running then is stopped, and another replica runs it
-  again once its lease passes. Closing the connections afterwards takes at most 10 seconds more.
+  again once its lease passes; it isn't counted as a failed run. Closing the connections afterwards takes at most 10
+  seconds more.
 - **A delay before stopping.** On Kubernetes, a pod is removed from the load balancer at about the same time it gets
   `SIGTERM`, so a few requests can still arrive after shutdown starts. Add a short delay before the signal, with
   Kubernetes's built-in `sleep` action (the image has no shell, so an `exec` of `sleep` won't work):
@@ -58,7 +59,8 @@ tests apply the same migrations with the dbmate Go library, versioned in `go.mod
   ([Configuration](../README.md#configuration)), so a stalled one fails and gives its connection back. A wait for a pool
   connection ends with the request: when the client goes away, or a job run's timeout passes.
 - **Other dependencies.** A Valkey command waits at most 2 seconds, and a call to OpenFGA or Discord at most 10 seconds.
-  Connecting to any of them waits at most 5 seconds.
+  Connecting to any of them waits at most 5 seconds. OpenFGA calls aren't retried: a failed call fails the request, and
+  a job retries through the queue.
 - **Long statements.** A statement that's long by design, such as a backfill run as a job, raises its own limit inside
   its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
 

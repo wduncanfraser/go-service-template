@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wduncanfraser/go-service-template/internal/app"
 	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/core/api"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
@@ -152,6 +153,51 @@ func TestRefreshThatCantReachDiscordKeepsTheSession(t *testing.T) {
 	assert.Empty(t, resp.Header.Values("Set-Cookie"), "not refreshed, so no new cookie")
 }
 
+func TestRateLimitedRefreshKeepsTheSession(t *testing.T) {
+	refresh := rateLimitedRefreshToken
+	c := anonymousClient(t)
+	c.cookie = testCookieName + "=" + sessionCookie(t, defaultTestUser, 2*time.Hour, &refresh)
+
+	resp := c.do(http.MethodGet, "/todo-lists", nil, nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "a 429 means Discord is unavailable, not that it refused the token")
+	assert.Empty(t, resp.Header.Values("Set-Cookie"), "not refreshed, so no new cookie")
+}
+
+// A refresh that has started finishes when the client gives up: Discord may already have replaced the refresh
+// token, so the stored session must get the new one.
+func TestRefreshFinishesWhenTheClientGivesUp(t *testing.T) {
+	refresh := slowRefreshToken
+	value := sessionCookie(t, defaultTestUser, 2*time.Hour, &refresh)
+	key, err := env.cfg.Authentication.SigningKey()
+	require.NoError(t, err)
+	id, ok := authn.NewSigner(key).Verify(value)
+	require.True(t, ok)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The client gives up while Discord is answering; the pause lets the server see the closed connection.
+	beforeAnsweringRefresh.Store(slowRefreshToken, func() { cancel(); time.Sleep(200 * time.Millisecond) })
+	t.Cleanup(func() { beforeAnsweringRefresh.Delete(slowRefreshToken) })
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.server.URL+app.APIBasePath+"/todo-lists", nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", testCookieName+"="+value)
+	resp, err := http.DefaultClient.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, context.Canceled)
+
+	store := authn.NewSessionStore(env.app.Redis)
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		session, err := store.Read(context.Background(), id)
+		require.NoError(c, err)
+		assert.Equal(c, "refreshed-access-token", session.AccessToken)
+		require.NotNil(c, session.RefreshToken)
+		assert.Equal(c, "next-refresh-token", *session.RefreshToken)
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
 func TestSessionFarFromExpiryKeepsItsCookie(t *testing.T) {
 	resp := newClient(t, defaultTestUser).do(http.MethodGet, "/todo-lists", nil, nil)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -221,6 +267,7 @@ func TestCallback(t *testing.T) {
 		{"rejects a denied consent", "state=" + state + "&error=access_denied", http.StatusUnauthorized},
 		{"rejects a code the provider refuses", "state=" + state + "&code=bad-code", http.StatusUnauthorized},
 		{"returns 502 when the token endpoint fails", "state=" + state + "&code=" + tokenOutageCode, http.StatusBadGateway},
+		{"returns 502 when the token endpoint rate-limits", "state=" + state + "&code=" + rateLimitedCode, http.StatusBadGateway},
 		{"returns 502 when the identity endpoint fails", "state=" + state + "&code=" + identityOutageCode, http.StatusBadGateway},
 	}
 	for _, tc := range cases {

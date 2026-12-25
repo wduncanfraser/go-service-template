@@ -1,8 +1,11 @@
 package api_test
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -48,6 +51,22 @@ func TestWriteErrorHidesUnexpectedErrors(t *testing.T) {
 	rec, body := writeError(t, errors.New("database password is hunter2"))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, api.MessageServerError, body.Detail)
+}
+
+// A request stopped because its client went away is a 499, logged at Debug: it isn't a server error.
+func TestWriteErrorForAClientThatWentAway(t *testing.T) {
+	var logs bytes.Buffer
+	ew := api.ErrorWriter{Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec := httptest.NewRecorder()
+
+	ew.WriteError(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil),
+		fmt.Errorf("query failed: %w", context.Canceled))
+
+	assert.Equal(t, api.StatusClientClosedRequest, rec.Code)
+	assert.Empty(t, rec.Body.String())
+	assert.Empty(t, logs.String(), "nothing logged at Info or above")
 }
 
 func TestWriteErrorFindsWrappedProblems(t *testing.T) {

@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -160,8 +161,18 @@ type ErrorWriter struct {
 	Logger *slog.Logger
 }
 
-// WriteError renders err: an *Error (anywhere in the chain) as itself, anything else as a 500.
+// StatusClientClosedRequest is the status of a request whose client went away before the answer (nginx's 499).
+// Nobody reads it, but the metrics and logs see it, and it isn't a server error.
+const StatusClientClosedRequest = 499
+
+// WriteError renders err: an *Error (anywhere in the chain) as itself, anything else as a 500. An error caused by
+// the client going away is a 499 with no body.
 func (ew ErrorWriter) WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		ew.Logger.DebugContext(r.Context(), "client went away", slog.Any("error", err))
+		w.WriteHeader(StatusClientClosedRequest)
+		return
+	}
 	var problem *Error
 	if !errors.As(err, &problem) {
 		ew.Logger.ErrorContext(r.Context(), "unhandled error in handler", slog.Any("error", err))

@@ -62,6 +62,11 @@ const (
 	noExpiryRefreshToken = "no-expiry"
 	// identityOutageCode is exchanged for a token that the stand-in's identity endpoint fails on.
 	identityOutageCode = "identity-outage"
+	// rateLimitedCode and rateLimitedRefreshToken make the stand-in's token endpoint answer with a 429.
+	rateLimitedCode         = "rate-limited"
+	rateLimitedRefreshToken = "refresh-rate-limited"
+	// slowRefreshToken is refreshed like goodRefreshToken, after the stand-in runs its beforeAnsweringRefresh hook.
+	slowRefreshToken = "slow-refresh"
 )
 
 // Same images as compose.yaml. Dependabot updates compose.yaml but can't see these strings;
@@ -206,9 +211,14 @@ var discordTraceContexts atomic.Int64
 // token. A test uses it to act as a request that refreshed the session first.
 var beforeRefusingRefresh sync.Map
 
+// beforeAnsweringRefresh holds a func the stand-in runs before it answers a refresh with slowRefreshToken. A test
+// uses it to have the client give up while the refresh is in flight.
+var beforeAnsweringRefresh sync.Map
+
 // discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
-// goodRefreshToken (and noExpiryRefreshToken, without an expiry) and exchanges goodAuthCode and identityOutageCode,
-// fails with a 503 for tokenOutageCode and refreshOutageToken, and rejects anything else. The identity endpoint fails with a 503 for the token
+// goodRefreshToken and slowRefreshToken (and noExpiryRefreshToken, without an expiry) and exchanges goodAuthCode and
+// identityOutageCode, fails with a 503 for tokenOutageCode and refreshOutageToken and a 429 for rateLimitedCode and
+// rateLimitedRefreshToken, and rejects anything else. The identity endpoint fails with a 503 for the token
 // identityOutageCode was exchanged for.
 func discordStandIn(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("traceparent") != "" {
@@ -242,6 +252,15 @@ func discordToken(w http.ResponseWriter, r *http.Request) {
 	switch form := r.PostForm; {
 	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == goodRefreshToken:
 		accessToken = "refreshed-access-token"
+	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == slowRefreshToken:
+		if hook, ok := beforeAnsweringRefresh.Load(slowRefreshToken); ok {
+			hook.(func())()
+		}
+		accessToken = "refreshed-access-token"
+	case form.Get("grant_type") == "authorization_code" && form.Get("code") == rateLimitedCode,
+		form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == rateLimitedRefreshToken:
+		w.WriteHeader(http.StatusTooManyRequests)
+		return
 	case form.Get("grant_type") == "refresh_token" && form.Get("refresh_token") == noExpiryRefreshToken:
 		accessToken = "refreshed-access-token"
 		expiresIn = 0
