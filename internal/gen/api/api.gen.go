@@ -122,7 +122,7 @@ type ProblemDetails struct {
 	Type string `json:"type"`
 }
 
-// TodoID The unique identifier of the Todo list.
+// TodoID The unique identifier of the Todo.
 //
 // Example: 00000000-0000-0000-0000-000000000000
 type TodoID = string
@@ -132,7 +132,7 @@ type TodoID = string
 // Example: Weekly grocery shopping items
 type TodoListDescription = string
 
-// TodoListID The unique identifier of the Todo.
+// TodoListID The unique identifier of the Todo list.
 //
 // Example: 00000000-0000-0000-0000-000000000000
 type TodoListID = string
@@ -159,7 +159,7 @@ type TodoListResponse struct {
 	// Example: Weekly grocery shopping items
 	Description *TodoListDescription `json:"description,omitempty"`
 
-	// ID The unique identifier of the Todo.
+	// ID The unique identifier of the Todo list.
 	//
 	// Example: 00000000-0000-0000-0000-000000000000
 	ID TodoListID `json:"id"`
@@ -203,7 +203,7 @@ type TodoResponse struct {
 	// CreatedBy The id of the user who created this todo item.
 	CreatedBy string `json:"createdBy"`
 
-	// ID The unique identifier of the Todo list.
+	// ID The unique identifier of the Todo.
 	//
 	// Example: 00000000-0000-0000-0000-000000000000
 	ID TodoID `json:"id"`
@@ -213,7 +213,7 @@ type TodoResponse struct {
 	// Example: Cook dinner
 	Name TodoName `json:"name"`
 
-	// TodoListID The unique identifier of the Todo.
+	// TodoListID The unique identifier of the Todo list.
 	//
 	// Example: 00000000-0000-0000-0000-000000000000
 	TodoListID TodoListID `json:"todoListId"`
