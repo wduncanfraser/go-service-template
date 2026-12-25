@@ -37,7 +37,8 @@ func ParseIfMatch(header *string) *domain.VersionPrecondition {
 		if strings.HasPrefix(tag, "W/") {
 			continue
 		}
-		if version, err := strconv.ParseInt(strings.Trim(tag, `"`), 10, 64); err == nil {
+		// Strong comparison is of the whole tag, so "01" isn't version 1's "1".
+		if version, err := strconv.ParseInt(strings.Trim(tag, `"`), 10, 64); err == nil && ETag(version) == tag {
 			versions = append(versions, version)
 		}
 	}
