@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"time"
 )
 
@@ -92,8 +93,9 @@ func (s *statusRecorder) WriteHeader(code int) {
 // Unwrap lets http.ResponseController reach the underlying writer (flush, deadlines).
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// Recover turns a handler panic into a logged error and a response written by respond (the server
-// passes its Problem Details 500 writer), instead of a dropped connection.
+// Recover turns a handler panic into a logged error, with the panic's stack, and a response written by respond
+// (the server passes its Problem Details 500 writer), instead of a dropped connection. Put it inside AccessLog, so
+// the panicked request is logged with its 500.
 func Recover(logger *slog.Logger, respond http.HandlerFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +104,8 @@ func Recover(logger *slog.Logger, respond http.HandlerFunc) func(http.Handler) h
 					if v == http.ErrAbortHandler { //nolint:errorlint // sentinel compared as documented by net/http
 						panic(v)
 					}
-					logger.ErrorContext(r.Context(), "panic in handler", slog.Any("panic", v))
+					logger.ErrorContext(r.Context(), "panic in handler", slog.Any("panic", v),
+						slog.String("stack", string(debug.Stack())))
 					respond(w, r)
 				}
 			}()

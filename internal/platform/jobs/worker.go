@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -156,26 +157,53 @@ func (w *Worker) Kinds() []string { return slices.Clone(w.kinds) }
 
 // Run runs the worker's loops until ctx is cancelled, and returns once their current jobs are done. Each loop
 // claims and runs one job at a time, and looks again after the poll interval (JOBS_POLL_INTERVAL) when none is
-// due. Jobs run on a context that ctx's cancellation doesn't reach, so shutdown lets them finish.
-func (w *Worker) Run(ctx context.Context) {
+// due. After a failed claim, such as during a database outage, it waits twice as long each time, up to
+// maxClaimBackoff, so the outage isn't logged every poll.
+//
+// Jobs run on jobCtx, which ctx's cancellation doesn't reach, so shutdown lets them finish. Cancel jobCtx to stop
+// the ones still running: another worker reclaims each once its lease passes.
+func (w *Worker) Run(ctx, jobCtx context.Context) {
 	var wg sync.WaitGroup
 	if w.workers > 0 {
 		wg.Go(func() { w.sampleQueueUntil(ctx) })
 	}
 	for range w.workers {
 		wg.Go(func() {
+			failures := 0
 			for ctx.Err() == nil {
-				if w.RunDue(context.WithoutCancel(ctx), 1) > 0 {
+				ran, err := w.claimAndRun(jobCtx, 1)
+				if err != nil {
+					failures++
+				} else {
+					failures = 0
+				}
+				if ran > 0 {
 					continue
 				}
 				select {
 				case <-ctx.Done():
-				case <-time.After(w.poll):
+				case <-time.After(claimWait(w.poll, failures)):
 				}
 			}
 		})
 	}
 	wg.Wait()
+}
+
+// maxClaimBackoff is the longest a loop waits after failed claims.
+const maxClaimBackoff = 30 * time.Second
+
+// claimWait is how long a loop waits before claiming again: the poll interval, doubled for each failed claim in a
+// row after the first, up to maxClaimBackoff (or the poll interval, if that's longer).
+func claimWait(poll time.Duration, failures int) time.Duration {
+	wait := poll
+	for range failures - 1 {
+		if wait >= maxClaimBackoff {
+			break
+		}
+		wait *= 2
+	}
+	return max(min(wait, maxClaimBackoff), poll)
 }
 
 // RunDue creates the recurring jobs' rows, if that hasn't succeeded yet, then claims up to limit due jobs and
@@ -185,20 +213,26 @@ func (w *Worker) Run(ctx context.Context) {
 // therefore claim one job at a time: a slow job holds only its own loop. Calling this with a larger limit suits
 // tests and one-off runs, not a worker loop.
 func (w *Worker) RunDue(ctx context.Context, limit int) int {
+	ran, _ := w.claimAndRun(ctx, limit)
+	return ran
+}
+
+// claimAndRun is RunDue, also returning the error if the claim failed (it's logged here).
+func (w *Worker) claimAndRun(ctx context.Context, limit int) (int, error) {
 	if !w.registered.Load() {
 		w.registerSchedules(ctx)
 	}
 	jobs, err := w.repo.claim(ctx, w.pool, w.kinds, limit, w.lease)
 	if err != nil {
 		w.logger.ErrorContext(ctx, "couldn't claim jobs", slog.Any("error", err))
-		return 0
+		return 0, err
 	}
 	var wg sync.WaitGroup
 	for _, job := range jobs {
 		wg.Go(func() { w.run(ctx, job) })
 	}
 	wg.Wait()
-	return len(jobs)
+	return len(jobs), nil
 }
 
 // registerSchedules is retried by each RunDue until it succeeds, so the service may start while Postgres is down.
@@ -241,6 +275,8 @@ func (w *Worker) attempt(ctx context.Context, handler Handler, job claimedJob) (
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
+			w.logger.ErrorContext(ctx, "panic in job", slog.String("job_id", job.id.String()),
+				slog.String("job_kind", job.kind), slog.Any("panic", r), slog.String("stack", string(debug.Stack())))
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
