@@ -14,7 +14,8 @@ import (
 // DeleteTuplesKind is the job that deletes every tuple involving a destroyed resource (DeleteAllTuplesFor).
 // Services enqueue it in the transaction that deletes the row, so the row and its cleanup commit together, and
 // the OpenFGA calls run after commit, retried until they succeed. Until then the leftover tuples are harmless:
-// listings only return resources whose rows exist, and a check on a deleted one is a 404.
+// listings only return resources whose rows exist, and a request for a deleted one passes its check but finds no
+// row, so it's a 404 (adding a todo to a deleted list fails on the list's foreign key, also a 404).
 //
 // It has 100 attempts: with the one-hour backoff cap, it keeps retrying for about 2–4 days, so it outlasts a long
 // OpenFGA outage. It's idempotent and cheap, so retrying costs little.

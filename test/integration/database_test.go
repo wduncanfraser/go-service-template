@@ -3,9 +3,11 @@
 package integration
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -39,4 +41,22 @@ func TestStatementTimeoutCancelsLongStatements(t *testing.T) {
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
 	assert.Equal(t, sqlStateQueryCanceled, pgErr.Code)
+}
+
+func TestPanicInTransactionReturnsTheConnection(t *testing.T) {
+	pool := smallPool(t, time.Second)
+
+	assert.Panics(t, func() {
+		_, _ = database.InTx(t.Context(), pool, func(pgx.Tx) (struct{}, error) { panic("boom") })
+	})
+
+	// The pool has one connection: this waits forever if the panic kept it.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	got, err := database.InTx(ctx, pool, func(tx pgx.Tx) (int, error) {
+		var n int
+		return n, tx.QueryRow(ctx, "SELECT 1").Scan(&n)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, got)
 }

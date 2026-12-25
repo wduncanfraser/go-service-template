@@ -85,6 +85,18 @@ func TestTodoInList(t *testing.T) {
 	})
 }
 
+func TestCreateTodoInADeletedList(t *testing.T) {
+	resetDB(t)
+	c := newClient(t, defaultTestUser)
+	list := createList(t, c, "Chores")
+	require.Equal(t, http.StatusNoContent, c.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+
+	// The list's tuples stay until the job runs, so the permission check passes and the insert finds no list.
+	require.Equal(t, 1, jobCount(t, authorization.DeleteTuplesKind))
+	resp := c.do(http.MethodPost, "/todo-lists/"+list.ID+"/todos", genapi.CreateTodoRequest{Name: "x"}, nil)
+	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
 func TestListTodos(t *testing.T) {
 	resetDB(t)
 	userID := "todos-user-" + uuid.NewString()
