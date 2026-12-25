@@ -152,6 +152,24 @@ func TestLoginBindsAStateToTheBrowser(t *testing.T) {
 	assert.Equal(t, 600, state.MaxAge)
 }
 
+func TestDiscordGetsNoTraceContext(t *testing.T) {
+	const state = "test-state"
+	req, err := http.NewRequest(http.MethodGet,
+		env.server.URL+"/callback?state="+state+"&code="+goodAuthCode, nil)
+	require.NoError(t, err)
+	req.Header.Set("Cookie", "oauth_state="+state)
+	// The caller's trace: the service continues it, so it has a trace context it could send on.
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	before := discordTraceContexts.Load()
+
+	resp, err := anonymousClient(t).http.Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	require.Equal(t, http.StatusFound, resp.StatusCode, "signed in, so the token and identity calls ran")
+	assert.Equal(t, before, discordTraceContexts.Load(), "no Discord request carried a traceparent")
+}
+
 func TestCallbackWithoutAStateCookieIs401(t *testing.T) {
 	resp := anonymousClient(t).get("/callback?state=abc&code=" + goodAuthCode)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)

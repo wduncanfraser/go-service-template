@@ -19,10 +19,13 @@ instrumentation explicitly, not set as OpenTelemetry globals, which keeps tests 
 
 - **Inbound HTTP.** `otelhttp` creates the server span of each request, named by route (such as
   `GET /api/v1/todo-lists/{list_id}`), and continues the caller's trace if the request carries one (`traceparent`).
-- **Outbound HTTP.** Client spans for the Discord sign-in and for OpenFGA, which send the trace context on.
+- **Outbound HTTP.** Client spans for the Discord sign-in and for OpenFGA.
 - **Database.** Postgres queries, through `otelpgx`.
 - **Redis.** Redis commands, through `redisotel`.
 - **OpenFGA.** Logical `openfga.*` spans around each authorization call.
+- **Trace context.** Requests to OpenFGA carry the trace context (`traceparent`), so OpenFGA's own spans can join the
+  trace when it exports them. Requests to Discord don't: Discord is a third party, with no use for the service's trace
+  ids or baggage.
 
 **Export is off by default.** The template ships no tracing backend; choosing one belongs to whoever deploys the
 service. Opt in with the standard variables, which `autoexport` reads:

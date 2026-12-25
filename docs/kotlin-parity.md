@@ -27,8 +27,7 @@ Shared at runtime, not as files:
 
 - **Environment variables:** same names and defaults (`SERVER_PORT`, `LOG_LEVEL`, `DATABASE_*`, `REDIS_*`, `OPENFGA_*`,
   `AUTHENTICATION_*`, `CORS_ALLOWEDHOSTS`, `JOBS_*`, `IDEMPOTENCY_TTL`), except that Kotlin's `DATABASE_URL` default is
-  an R2DBC URL (`r2dbc:postgresql://localhost:5432/todo`). Go's shutdown setting is `SERVER_SHUTDOWN_TIMEOUT` (15s);
-  Kotlin's are `KTOR_SHUTDOWN_GRACE_PERIOD` (5000 ms) and `KTOR_SHUTDOWN_TIMEOUT` (15000 ms).
+  an R2DBC URL (`r2dbc:postgresql://localhost:5432/todo`), and that the shutdown settings differ (below).
 - **Logs:** one JSON object per line on stdout, with `request_id` and `trace_id` on lines written during a request.
   Other field names follow each library (`slog` here, logstash-logback-encoder in Kotlin).
 - **Background jobs:** the `job` table and its semantics.
@@ -63,19 +62,18 @@ migrations. CI ignores that line.
 
 ## Behavioral differences
 
-Both validate requests against the bundled spec before a handler runs. One difference remains at the HTTP edge:
-
-- **Session cookie lifetime.** Kotlin's cookie has a fixed `Max-Age` of 7 days, renewed when sign-in or a refresh sends
-  it again. Go's cookie `Expires` when the session does.
-
-Behaviors that intentionally match:
+There are none at the HTTP edge: both validate requests against the bundled spec before a handler runs. Behaviors that
+intentionally match:
 
 - CORS allows the `http` and `https` origins of each `CORS_ALLOWEDHOSTS` entry, with credentials, refuses a wildcard at
   startup, and serves any other origin without CORS headers;
 - the service won't start without the OAuth client id and secret, or without a session signing key of at least 32 bytes;
 - it starts while Postgres, Redis or OpenFGA is down (the OpenFGA store and model are resolved on first use, and kept),
   and `/health/ready` reports unready until all three answer, while `/health/live` answers 200;
-- without `OPENFGA_STOREID`, the store is the first one listed with `OPENFGA_STORENAME`;
+- the session cookie expires with the session, and is re-sent with the new expiry after a refresh;
+- without `OPENFGA_STOREID`, the store is looked up by `OPENFGA_STORENAME`, and the lookup fails if no store, or more
+  than one, has the name;
+- requests to OpenFGA carry the trace context (`traceparent`), and requests to Discord don't;
 - a path id that isn't a hyphenated UUID (any case) returns 404;
 - a body that isn't JSON is a 415 Problem, and one over `SERVER_MAX_BODY_BYTES` (1 MiB by default) a 413 Problem, with
   or without a Content-Length. The 413's `title` is the framework's status text: `Request Entity Too Large` here,
@@ -98,6 +96,9 @@ Behaviors that intentionally match:
 
 Differences away from the edge:
 
+- **Shutdown settings.** Go's is `SERVER_SHUTDOWN_TIMEOUT` (`15s`), the time in-flight requests and running jobs get to
+  finish. Kotlin keeps Ktor's own two settings, read by its engine in milliseconds: `KTOR_SHUTDOWN_GRACE_PERIOD` (5000)
+  and `KTOR_SHUTDOWN_TIMEOUT` (15000).
 - **No `DATABASE_ACQUIRETIMEOUT`.** Kotlin bounds the wait for a pool connection with that setting (`5s`); Go has none,
   because pgxpool leaves the wait to the caller's context. A request's context is cancelled when the client goes away,
   each job run has its kind's timeout, and `statement_timeout` makes a stalled query give its connection back, so a wait

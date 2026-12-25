@@ -94,7 +94,7 @@ func New(
 		cfg.Authentication,
 		authn.NewSigner(signingKey),
 		authn.NewSessionStore(rdb),
-		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpClient, o.discord),
+		authn.NewDiscordProvider(cfg.Authentication.OAuth, httpx.NewExternalClient(tel), o.discord),
 		logger,
 	)
 	var worker *jobs.Worker

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 )
@@ -22,9 +23,19 @@ const (
 	tlsHandshakeTimeout = 5 * time.Second
 )
 
-// NewClient returns the shared outbound HTTP client (Discord OAuth, OpenFGA). Every request gets a
-// client span and propagates trace context downstream.
+// NewClient returns the outbound HTTP client for the service's own dependencies (OpenFGA). Every request gets a client
+// span and carries the trace context, so the dependency's own spans can join the caller's trace.
 func NewClient(tel *telemetry.Telemetry) *http.Client {
+	return newClient(tel, tel.Propagator)
+}
+
+// NewExternalClient returns the outbound HTTP client for third parties (Discord OAuth). Every request gets a client
+// span but carries no trace context: a third party has no use for the service's trace ids or baggage.
+func NewExternalClient(tel *telemetry.Telemetry) *http.Client {
+	return newClient(tel, propagation.NewCompositeTextMapPropagator())
+}
+
+func newClient(tel *telemetry.Telemetry, propagator propagation.TextMapPropagator) *http.Client {
 	transport := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		DialContext:         (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
@@ -39,7 +50,7 @@ func NewClient(tel *telemetry.Telemetry) *http.Client {
 		Transport: otelhttp.NewTransport(transport,
 			otelhttp.WithTracerProvider(tel.TracerProvider),
 			otelhttp.WithMeterProvider(tel.MeterProvider),
-			otelhttp.WithPropagators(tel.Propagator),
+			otelhttp.WithPropagators(propagator),
 		),
 	}
 }
