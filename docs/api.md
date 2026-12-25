@@ -12,7 +12,7 @@ status codes are listed in the [README](../README.md#api-at-a-glance).
    never edit those either. CI fails if generated code drifts.
 4. Implement any new operation in its feature's handler, and bump `info.version` (see [Versioning](#versioning)).
 
-The bundle is embedded in the binary, for request checks and for Swagger UI at `/swagger`.
+The bundle is embedded in the binary for request checks. To browse the API, open it in any OpenAPI viewer.
 
 ## Request checks
 

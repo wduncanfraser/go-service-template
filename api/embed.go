@@ -1,5 +1,5 @@
 // Package apispec embeds the bundled OpenAPI spec (api/openapi/todo.yaml), which is generated from
-// contracts/ by contracts/build.sh. The server uses it to validate requests and serve /swagger.
+// contracts/ by contracts/build.sh. The server uses it to validate requests.
 package apispec
 
 import _ "embed"

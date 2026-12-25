@@ -31,6 +31,9 @@ The browser holds only the session's id, in a signed cookie.
   anything else (a 429 included) or without an expiry, the request goes ahead with the current session, which hasn't
   expired yet, and the next request tries again. A refresh that has started finishes even if the request is cancelled:
   Discord may already have replaced the refresh token.
+- **Logout during a refresh.** A refresh stores the new session only if the stored one still has the refresh token it
+  used. A logout while a refresh is under way therefore holds: the refresh's request is a 401, and the session isn't
+  brought back.
 - **Refreshes at the same time.** A page's first calls can all try to refresh the same session. If the provider accepts
   a refresh token only once, the first refresh wins and the others are refused. So a refused refresh reads the session
   again: if another request has already refreshed it, the request uses that session instead of being a 401.
