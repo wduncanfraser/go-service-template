@@ -97,8 +97,6 @@ func newRouter(d routerDeps) (http.Handler, error) {
 	mux.Handle("GET /health/live", health.LiveHandler())
 	mux.Handle("GET /health/ready", health.ReadyHandler(d.pool, d.redis, d.openfga))
 	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
-	mux.HandleFunc("GET /swagger", swaggerUI)
-	mux.HandleFunc("GET /swagger/todo.yaml", swaggerSpec)
 
 	h := otelhttp.RouteMiddleware(mux)
 	h = corsMiddleware(d.cfg.Cors).Handler(h)
@@ -223,30 +221,6 @@ func spanName(_ string, r *http.Request) string {
 		return r.Method + " " + r.Pattern
 	}
 	return r.Method
-}
-
-const swaggerHTML = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>Todo API</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
-</head>
-<body>
-  <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>window.ui = SwaggerUIBundle({ url: "/swagger/todo.yaml", dom_id: "#swagger-ui" });</script>
-</body>
-</html>`
-
-func swaggerUI(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(swaggerHTML))
-}
-
-func swaggerSpec(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/yaml")
-	_, _ = w.Write(apispec.TodoYAML)
 }
 
 // edge wraps h in the middleware every request passes through: the request id, then the access log, then panic

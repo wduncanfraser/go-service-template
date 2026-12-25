@@ -52,6 +52,41 @@ func (s *SessionStore) Write(ctx context.Context, id string, session UserSession
 	return nil
 }
 
+// replaceRefreshedScript stores a refreshed session only if the stored one still has the refresh token the refresh
+// used. KEYS: the session, the user's index. ARGV: that refresh token, the new session, its expiry and the current
+// time in epoch millis, the session id. One script, so nothing changes the session between the check and the write.
+var replaceRefreshedScript = redis.NewScript(`
+local current = redis.call('GET', KEYS[1])
+if not current or cjson.decode(current).refreshToken ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2], 'PXAT', ARGV[3])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[4])
+redis.call('ZADD', KEYS[2], ARGV[3], ARGV[5])
+redis.call('PEXPIREAT', KEYS[2], ARGV[3], 'NX')
+redis.call('PEXPIREAT', KEYS[2], ARGV[3], 'GT')
+return 1
+`)
+
+// ReplaceRefreshed stores session, a refresh of the one stored under id, only if that one is still stored with
+// previousRefreshToken, the refresh token the refresh used. A session deleted in the meantime (a logout) stays
+// deleted, and one another request refreshed first is kept. It indexes the session like Write. It reports whether
+// it stored the session.
+func (s *SessionStore) ReplaceRefreshed(
+	ctx context.Context, id, previousRefreshToken string, session UserSession,
+) (bool, error) {
+	value, err := json.Marshal(session) //nolint:gosec // tokens are stored server-side by design, never sent out
+	if err != nil {
+		return false, fmt.Errorf("encode session: %w", err)
+	}
+	replaced, err := replaceRefreshedScript.Run(ctx, s.rdb,
+		[]string{sessionKey(id), userSessionsKey(session.UserID)},
+		previousRefreshToken, value, session.Expiration.UnixMilli(), time.Now().UnixMilli(), id,
+	).Int()
+	if err != nil {
+		return false, fmt.Errorf("replace refreshed session: %w", err)
+	}
+	return replaced == 1, nil
+}
+
 // Read returns the session stored under id, or ErrSessionNotFound.
 func (s *SessionStore) Read(ctx context.Context, id string) (UserSession, error) {
 	value, err := s.rdb.Get(ctx, sessionKey(id)).Bytes()

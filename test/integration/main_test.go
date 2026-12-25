@@ -212,7 +212,7 @@ var discordTraceContexts atomic.Int64
 var beforeRefusingRefresh sync.Map
 
 // beforeAnsweringRefresh holds a func the stand-in runs before it answers a refresh with slowRefreshToken. A test
-// uses it to have the client give up while the refresh is in flight.
+// uses it to act while the refresh is in flight: the client giving up, a logout, another request's refresh.
 var beforeAnsweringRefresh sync.Map
 
 // discordStandIn serves Discord's token and identity endpoints. The token endpoint refreshes
