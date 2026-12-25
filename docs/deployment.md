@@ -56,6 +56,9 @@ tests apply the same migrations with the dbmate Go library, versioned in `go.mod
   `startupProbe`, if you use one) at `/health/ready`.
 - **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
   balancer instead of restarting them, which wouldn't bring the dependency back.
+- **Not public.** Probes reach the pod directly, so keep `/health/live` and `/health/ready` off the public ingress, like
+  [`/metrics`](#metrics). A failing check's entry in `/health/ready`'s body includes its error, which names hosts and
+  the database user.
 - **Bounded waits.** Each statement is bounded by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)), so a stalled one fails and gives its connection back. A wait for a pool
   connection ends with the request: when the client goes away, or a job run's timeout passes.
