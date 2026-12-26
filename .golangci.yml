@@ -15,6 +15,7 @@ linters:
   - errname
   - errorlint
   - exhaustive
+  - gochecksumtype
   - gocritic
   - gosec
   - lll
@@ -41,8 +42,12 @@ linters:
       - name: early-return
       - name: unused-receiver
         disabled: true
+    # A switch over an enum or a sealed interface (//sumtype:decl) lists every case; a default doesn't stand in for
+    # one.
     exhaustive:
-      default-signifies-exhaustive: true
+      default-signifies-exhaustive: false
+    gochecksumtype:
+      default-signifies-exhaustive: false
     wrapcheck:
       # Errors from these already carry context, or are deliberately passed through unwrapped so
       # callers can match them with errors.Is/As.

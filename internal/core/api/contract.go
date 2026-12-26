@@ -38,6 +38,8 @@ func contractDetail(code validation.Code) string {
 		return "Could not be parsed as JSON."
 	case validation.CodeIdempotencyKeyReused:
 		return "Was already used for a different request."
+	case validation.CodeGenericValidationError:
+		return "Is invalid."
 	default:
 		return "Is invalid."
 	}

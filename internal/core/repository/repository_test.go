@@ -1,7 +1,9 @@
 package repository_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -40,8 +42,18 @@ func TestExpectOne(t *testing.T) {
 	assert.ErrorIs(t, repository.ExpectOne(0, nil), repository.ErrNotFound)
 	assert.Error(t, repository.ExpectOne(2, nil))
 	assert.NoError(t, repository.IgnoreNotFound(repository.ErrNotFound))
+}
 
-	replacement := errors.New("list not found")
-	assert.Equal(t, replacement, repository.ReplaceNotFound(repository.ErrNotFound, replacement))
-	assert.NoError(t, repository.ReplaceNotFound(nil, replacement))
+func TestOpaqueHidesTheRepositorysErrors(t *testing.T) {
+	err := repository.Opaque("enqueue", repository.Wrap(pgx.ErrNoRows))
+
+	assert.NotErrorIs(t, err, repository.ErrNotFound)
+	assert.NotErrorIs(t, err, pgx.ErrNoRows)
+	assert.Contains(t, err.Error(), "enqueue: record not found")
+}
+
+func TestOpaqueKeepsContextErrors(t *testing.T) {
+	assert.ErrorIs(t, repository.Opaque("claim", fmt.Errorf("query: %w", context.Canceled)), context.Canceled)
+	assert.ErrorIs(t, repository.Opaque("claim", context.DeadlineExceeded), context.DeadlineExceeded)
+	assert.NotErrorIs(t, repository.Opaque("claim", errors.New("boom")), context.Canceled)
 }

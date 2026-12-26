@@ -30,12 +30,17 @@ There's no dependency-injection framework: everything is constructed in `interna
 
 ## Errors
 
-Errors are plain `(T, error)` values, translated at each layer boundary:
+Errors are returned values, translated at each layer boundary:
 
 - a repository returns sentinel errors: `repository.ErrNotFound`, `ErrConstraintViolation` and `ErrLockTimeout`;
-- a service translates them into feature errors, such as `*todolist.NotFoundError`, `*authorization.ForbiddenError` or
-  `validation.Errors`;
-- each handler's `mapError` turns those into an `*api.Error`.
+- the job queue and idempotency keys return opaque errors, so callers can't depend on how they store things. The one
+  exception is `idempotency.ErrKeyReused`;
+- each feature has one `Error` interface listing every way its service fails: not found, forbidden, validation failed,
+  idempotency key reused, precondition failed, and unexpected. The interface is sealed: an unexported method means
+  only the feature's package can add a case. A service method returns this `Error`, not the general `error`, so the
+  compiler rejects a failure that wasn't turned into one of the cases;
+- each handler's `mapError` turns that case into an `*api.Error`, with a type switch that lists every case. The
+  `gochecksumtype` linter fails if one is missing.
 
 One `api.ErrorWriter` writes every error as `application/problem+json`: handler errors, request-check failures and
 panics. An unknown error becomes a 500 with a generic message. The cause is logged, never returned to the client.

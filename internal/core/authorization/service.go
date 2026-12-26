@@ -62,12 +62,3 @@ type ForbiddenError struct {
 func (e *ForbiddenError) Error() string {
 	return fmt.Sprintf("forbidden: missing %q on %v", e.Permission.Relation(), e.Resource.ResourceID())
 }
-
-// ReplaceNotFound returns replacement if err is ErrNotFound and err otherwise. Services use it to
-// turn "no access" into their own resource-specific not-found error.
-func ReplaceNotFound(err, replacement error) error {
-	if errors.Is(err, ErrNotFound) {
-		return replacement
-	}
-	return err
-}

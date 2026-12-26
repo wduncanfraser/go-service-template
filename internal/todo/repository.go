@@ -104,20 +104,21 @@ func (r *Repository) listPaged(
 	return repository.NewPage(data, total, pageSize, page), nil
 }
 
-// Get returns a todo in a list, or repository.ErrNotFound. With forUpdate it locks the row (waiting
-// at most repository.DefaultLockTimeout), which requires q to be a transaction.
+// Get returns a todo in a list, or repository.ErrNotFound.
 //
 // The id + todo_list_id match is a security invariant; see db/queries/todo.sql.
-func (r *Repository) Get(ctx context.Context, q db.DBTX, listID, id uuid.UUID, forUpdate bool) (Todo, error) {
-	queries := db.New(q)
-	if !forUpdate {
-		row, err := queries.GetTodo(ctx, db.GetTodoParams{ID: id, TodoListID: listID})
-		return toDomain(row), repository.Wrap(err)
-	}
-	if err := repository.SetLocalLockTimeout(ctx, q, repository.DefaultLockTimeout); err != nil {
+func (r *Repository) Get(ctx context.Context, q db.DBTX, listID, id uuid.UUID) (Todo, error) {
+	row, err := db.New(q).GetTodo(ctx, db.GetTodoParams{ID: id, TodoListID: listID})
+	return toDomain(row), repository.Wrap(err)
+}
+
+// GetForUpdate returns a todo in a list and locks its row until tx ends (waiting at most
+// repository.DefaultLockTimeout), or repository.ErrNotFound. It matches like Get.
+func (r *Repository) GetForUpdate(ctx context.Context, tx pgx.Tx, listID, id uuid.UUID) (Todo, error) {
+	if err := repository.SetLocalLockTimeout(ctx, tx, repository.DefaultLockTimeout); err != nil {
 		return Todo{}, err
 	}
-	row, err := queries.GetTodoForUpdate(ctx, db.GetTodoForUpdateParams{ID: id, TodoListID: listID})
+	row, err := db.New(tx).GetTodoForUpdate(ctx, db.GetTodoForUpdateParams{ID: id, TodoListID: listID})
 	return toDomain(row), repository.Wrap(err)
 }
 
