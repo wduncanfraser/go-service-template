@@ -33,12 +33,14 @@ There's no dependency-injection framework: everything is constructed in `interna
 Errors are returned values, translated at each layer boundary:
 
 - a repository returns sentinel errors: `repository.ErrNotFound`, `ErrConstraintViolation` and `ErrLockTimeout`;
-- the job queue and idempotency keys return opaque errors, so callers can't depend on how they store things. The one
-  exception is `idempotency.ErrKeyReused`;
+- authorization checks and idempotency keys report their outcomes as sealed types too: a check is not found,
+  forbidden or failed, and an idempotency key is reused or failed. Storage details stay opaque, so callers can't
+  depend on how the job queue or the keys are stored;
 - each feature has one `Error` interface listing every way its service fails: not found, forbidden, validation failed,
   idempotency key reused, precondition failed, and unexpected. The interface is sealed: an unexported method means
-  only the feature's package can add a case. A service method returns this `Error`, not the general `error`, so the
-  compiler rejects a failure that wasn't turned into one of the cases;
+  only the feature's package can add a case. A service method returns this `Error`, not the general `error`, and so
+  does the code it runs inside a transaction, so the compiler rejects a failure that wasn't turned into one of the
+  cases;
 - each handler's `mapError` turns that case into an `*api.Error`, with a type switch that lists every case. The
   `gochecksumtype` linter fails if one is missing.
 
@@ -48,7 +50,8 @@ panics. An unknown error becomes a 500 with a generic message. The cause is logg
 ## Transactions
 
 - **Rollback on error.** `database.InTx` runs a function in a transaction and rolls it back if the function returns an
-  error.
+  error. The function's error type is the caller's, and a failed begin or commit goes through a mapper the caller
+  passes, so a feature's service sees only its own `Error`.
 - **Consistent pages.** A paged listing runs its count and page queries in `database.InReadSnapshot`, a
   `REPEATABLE READ READ ONLY` transaction. Under Postgres's default isolation, each statement sees its own snapshot, so
   a write committed between the two queries could make the total disagree with the rows.

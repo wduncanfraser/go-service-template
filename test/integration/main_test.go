@@ -87,6 +87,10 @@ var env struct {
 	terminates []func()
 }
 
+// plain passes an error through unchanged: the error mapper for a database.InTx or idempotency.Run whose callers
+// match errors themselves.
+func plain[E error](err E) error { return err }
+
 func TestMain(m *testing.M) {
 	code, err := run(m)
 	if err != nil {

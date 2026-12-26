@@ -20,8 +20,28 @@ import (
 // Header is the header a client sends to make a create idempotent.
 const Header = "Idempotency-Key"
 
-// ErrKeyReused means the key was used before with a different request (another body, or another endpoint).
-var ErrKeyReused = errors.New("idempotency key already used for a different request")
+// Error is every way Run itself fails. The set is closed (sealed) by the unexported method, and gochecksumtype
+// checks that a type switch over it covers every case.
+//
+//sumtype:decl
+type Error interface {
+	error
+	idempotencyError()
+}
+
+// KeyReusedError means the key was used before with a different request (another body, or another endpoint).
+type KeyReusedError struct{}
+
+func (*KeyReusedError) Error() string { return "idempotency key already used for a different request" }
+
+// UnexpectedError means storing or reading the key failed. Its cause is opaque (repository.Opaque).
+type UnexpectedError struct{ Cause error }
+
+func (e *UnexpectedError) Error() string { return e.Cause.Error() }
+func (e *UnexpectedError) Unwrap() error { return e.Cause }
+
+func (*KeyReusedError) idempotencyError()  {}
+func (*UnexpectedError) idempotencyError() {}
 
 // Key is an Idempotency-Key a user sent, with the fingerprint of the request that carried it. Keys are scoped to
 // their user, so two users' identical keys are different keys.
@@ -88,53 +108,58 @@ func NewKeys(ttl time.Duration) *Keys { return &Keys{ttl: ttl} }
 // A concurrent request with the same key waits for this transaction, then replays its response. A failed create
 // stores nothing (the caller rolls tx back), so its key can be retried.
 //
-// Returns an Outcome, ErrKeyReused for a key used before with a different request, create's own error unchanged, or
-// an opaque error (repository.Opaque) when storing the key fails.
-func Run[T any](
-	ctx context.Context, k *Keys, tx pgx.Tx, req *Request[T], create func() (T, error),
-) (Outcome[T], error) {
+// Returns an Outcome, create's own error unchanged, or Run's own failure (an Error) converted by fromErr, so the
+// caller maps every case into its own error type. E should be an interface type: a nil pointer of a concrete type
+// isn't a nil error.
+func Run[T any, E error](
+	ctx context.Context, k *Keys, tx pgx.Tx, req *Request[T], create func() (T, E), fromErr func(Error) E,
+) (Outcome[T], E) {
+	var noErr E
 	if req == nil {
 		v, err := create()
 		return Outcome[T]{Value: v}, err
 	}
-	replay, err := k.claim(ctx, tx, req.Key)
-	if err != nil || replay != nil {
-		return Outcome[T]{Response: replay}, err
+	replay, claimErr := k.claim(ctx, tx, req.Key)
+	if claimErr != nil {
+		return Outcome[T]{}, fromErr(claimErr)
+	}
+	if replay != nil {
+		return Outcome[T]{Response: replay}, noErr
 	}
 	v, err := create()
-	if err != nil {
+	if error(err) != nil {
 		return Outcome[T]{}, err
 	}
-	body, err := json.Marshal(req.Render(v))
-	if err != nil {
-		return Outcome[T]{}, repository.Opaque("encode response", err)
+	body, encodeErr := json.Marshal(req.Render(v))
+	if encodeErr != nil {
+		return Outcome[T]{}, fromErr(&UnexpectedError{Cause: repository.Opaque("encode response", encodeErr)})
 	}
 	response := Response{Status: req.Status, Body: body}
 	if err := k.repo.complete(ctx, tx, req.Key, response); err != nil {
-		return Outcome[T]{}, repository.Opaque("store idempotency key response", err)
+		return Outcome[T]{}, fromErr(&UnexpectedError{Cause: repository.Opaque("store idempotency key response", err)})
 	}
-	return Outcome[T]{Value: v, Response: &response}, nil
+	return Outcome[T]{Value: v, Response: &response}, noErr
 }
 
 // claim claims key, returning nil if this request owns it now, or the response to replay if it was used before.
-func (k *Keys) claim(ctx context.Context, tx pgx.Tx, key Key) (*Response, error) {
+func (k *Keys) claim(ctx context.Context, tx pgx.Tx, key Key) (*Response, Error) {
 	owned, err := k.repo.claim(ctx, tx, key, k.ttl)
 	if err != nil {
-		return nil, repository.Opaque("claim idempotency key", err)
+		return nil, &UnexpectedError{Cause: repository.Opaque("claim idempotency key", err)}
 	}
 	if owned {
 		return nil, nil
 	}
 	stored, err := k.repo.get(ctx, tx, key)
 	if err != nil {
-		return nil, repository.Opaque("read idempotency key", err)
+		return nil, &UnexpectedError{Cause: repository.Opaque("read idempotency key", err)}
 	}
 	if stored.Fingerprint != key.Fingerprint {
-		return nil, ErrKeyReused
+		return nil, &KeyReusedError{}
 	}
 	// A committed row always has its response; one without is a row no create finished.
 	if stored.Response == nil {
-		return nil, errors.New("idempotency key has no response")
+		return nil, &UnexpectedError{Cause: errors.New("idempotency key has no response")}
 	}
 	return stored.Response, nil
 }

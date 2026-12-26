@@ -70,18 +70,31 @@ func (*IdempotencyKeyReusedError) serviceError() {}
 func (*PreconditionFailedError) serviceError()   {}
 func (*UnexpectedError) serviceError()           {}
 
-// fromCheck converts an authorization check's error: no access at all is notFound.
-func fromCheck(err error, notFound Error) Error {
-	var forbidden *authorization.ForbiddenError
-	switch {
-	case err == nil:
+// fromCheck converts an authorization check's result: no access at all is notFound.
+func fromCheck(err authorization.CheckError, notFound Error) Error {
+	switch e := err.(type) {
+	case nil:
 		return nil
-	case errors.Is(err, authorization.ErrNotFound):
+	case *authorization.NotFoundError:
 		return notFound
-	case errors.As(err, &forbidden):
-		return &ForbiddenError{Cause: forbidden}
+	case *authorization.ForbiddenError:
+		return &ForbiddenError{Cause: e}
+	case *authorization.CheckFailedError:
+		return &UnexpectedError{Cause: e}
 	default:
-		return &UnexpectedError{Cause: err}
+		return &UnexpectedError{Cause: e}
+	}
+}
+
+// fromIdempotency converts idempotency.Run's own failures.
+func fromIdempotency(err idempotency.Error) Error {
+	switch e := err.(type) {
+	case *idempotency.KeyReusedError:
+		return &IdempotencyKeyReusedError{Cause: e}
+	case *idempotency.UnexpectedError:
+		return &UnexpectedError{Cause: e}
+	default:
+		return &UnexpectedError{Cause: e}
 	}
 }
 
@@ -104,24 +117,6 @@ func unexpected(err error) Error {
 		return nil
 	}
 	return &UnexpectedError{Cause: err}
-}
-
-// fromTx converts what a transaction returns: an Error from inside it stays as it is, and the failures the
-// mechanisms used inside it report become their cases.
-func fromTx(err error) Error {
-	var serviceErr Error
-	switch {
-	case err == nil:
-		return nil
-	case errors.As(err, &serviceErr):
-		return serviceErr
-	case errors.Is(err, idempotency.ErrKeyReused):
-		return &IdempotencyKeyReusedError{Cause: err}
-	case errors.Is(err, domain.ErrPreconditionFailed):
-		return &PreconditionFailedError{}
-	default:
-		return &UnexpectedError{Cause: err}
-	}
 }
 
 // fromValidation converts a validator's result, which is validation.Errors or nil.

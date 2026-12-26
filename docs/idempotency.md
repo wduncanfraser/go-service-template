@@ -34,5 +34,6 @@ add it to.
 - **Same transaction.** The key is stored in the create's own transaction (`internal/platform/idempotency`), so the key
   and the resource are saved together or not at all.
 - **In a service.** A service makes a create idempotent by running it through `idempotency.Run` inside its transaction,
-  with the `idempotency.Request` its handler built from the header (`idempotency.NewRequest`). The handler answers with
-  the stored response (`api.StoredResponse`) when there is one.
+  with the `idempotency.Request` its handler built from the header (`idempotency.NewRequest`). It also passes a function
+  that turns Run's own failures (a reused key, or an unexpected one) into the service's errors. The handler answers
+  with the stored response (`api.StoredResponse`) when there is one.
