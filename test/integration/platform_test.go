@@ -34,21 +34,60 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
 )
 
-func TestInTxRollsBackOnError(t *testing.T) {
-	resetDB(t)
-	ctx := context.Background()
-	id := uuid.New()
-	sentinel := errors.New("abort")
+func TestTransactions(t *testing.T) {
+	t.Run("InTx rolls back on error", func(t *testing.T) {
+		resetDB(t)
+		ctx := context.Background()
+		id := uuid.New()
+		sentinel := errors.New("abort")
 
-	_, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (struct{}, error) {
-		_, err := db.New(tx).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "rolled back", CreatedByUserID: "u"})
+		_, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (struct{}, error) {
+			_, err := db.New(tx).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "rolled back", CreatedByUserID: "u"})
+			require.NoError(t, err)
+			return struct{}{}, sentinel
+		}, plain[error])
+		require.ErrorIs(t, err, sentinel)
+
+		_, err = db.New(env.app.Pool).GetTodoList(ctx, id)
+		assert.ErrorIs(t, repository.Wrap(err), repository.ErrNotFound)
+	})
+
+	t.Run("a create rolls back when the owner tuple fails", func(t *testing.T) {
+		resetDB(t)
+		service := todolist.NewService(env.app.Pool, todolist.NewRepository(), failingWrites{}, idempotency.NewKeys(time.Hour))
+
+		_, err := service.Create(context.Background(), defaultTestUser, todolist.ForCreate{Name: "Orphan"}, nil)
+		require.ErrorIs(t, err, authorization.ErrWriteFailed)
+
+		var rows int
+		require.NoError(t, env.app.Pool.QueryRow(context.Background(), "SELECT count(*) FROM todo_list").Scan(&rows))
+		assert.Zero(t, rows, "the insert was rolled back")
+	})
+
+	// A paged listing's count and page come from one snapshot: a list committed by another connection
+	// mid-transaction is invisible to both.
+	t.Run("InReadSnapshot hides concurrent writes", func(t *testing.T) {
+		resetDB(t)
+		ctx := context.Background()
+		repo := todolist.NewRepository()
+		existing, later := uuid.New(), uuid.New()
+		_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: existing, Name: "existing", CreatedByUserID: "u"})
 		require.NoError(t, err)
-		return struct{}{}, sentinel
-	}, plain[error])
-	require.ErrorIs(t, err, sentinel)
+		ids := []uuid.UUID{existing, later}
 
-	_, err = db.New(env.app.Pool).GetTodoList(ctx, id)
-	assert.ErrorIs(t, repository.Wrap(err), repository.ErrNotFound)
+		totals, err := database.InReadSnapshot(ctx, env.app.Pool, func(tx pgx.Tx) ([2]int64, error) {
+			before, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
+			require.NoError(t, err)
+			_, err = db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: later, Name: "later", CreatedByUserID: "u"})
+			require.NoError(t, err)
+			after, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
+			require.NoError(t, err)
+			assert.Len(t, after.Data, 1)
+			return [2]int64{before.TotalRows, after.TotalRows}, nil
+		}, plain[error])
+		require.NoError(t, err)
+		assert.Equal(t, [2]int64{1, 1}, totals)
+	})
 }
 
 func TestRepositoryErrorClassification(t *testing.T) {
@@ -70,124 +109,89 @@ func (failingWrites) WriteTuples(context.Context, ...authorization.Tuple) error 
 	return fmt.Errorf("%w: unavailable", authorization.ErrWriteFailed)
 }
 
-func TestCreateRollsBackWhenTheOwnerTupleFails(t *testing.T) {
-	resetDB(t)
-	service := todolist.NewService(env.app.Pool, todolist.NewRepository(), failingWrites{}, idempotency.NewKeys(time.Hour))
+func TestRowLocks(t *testing.T) {
+	t.Run("waits for the holder to commit", func(t *testing.T) {
+		resetDB(t)
+		ctx := context.Background()
+		id := uuid.New()
+		_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "before", CreatedByUserID: "u"})
+		require.NoError(t, err)
 
-	_, err := service.Create(context.Background(), defaultTestUser, todolist.ForCreate{Name: "Orphan"}, nil)
-	require.ErrorIs(t, err, authorization.ErrWriteFailed)
+		holder, err := env.app.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = holder.Rollback(ctx) }()
+		_, err = db.New(holder).GetTodoListForUpdate(ctx, id)
+		require.NoError(t, err)
 
-	var rows int
-	require.NoError(t, env.app.Pool.QueryRow(context.Background(), "SELECT count(*) FROM todo_list").Scan(&rows))
-	assert.Zero(t, rows, "the insert was rolled back")
-}
+		type locked struct {
+			row db.TodoList
+			err error
+		}
+		waiter := make(chan locked, 1)
+		go func() {
+			row, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
+				return db.New(tx).GetTodoListForUpdate(ctx, id)
+			}, plain[error])
+			waiter <- locked{row, err}
+		}()
+		select {
+		case <-waiter:
+			t.Fatal("the second lock was granted while the first was held")
+		case <-time.After(100 * time.Millisecond):
+		}
 
-func TestLockWaitsForTheHolderToCommit(t *testing.T) {
-	resetDB(t)
-	ctx := context.Background()
-	id := uuid.New()
-	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "before", CreatedByUserID: "u"})
-	require.NoError(t, err)
+		_, err = db.New(holder).UpdateTodoList(ctx, db.UpdateTodoListParams{ID: id, Name: "after", CreatedByUserID: "u", Version: 1})
+		require.NoError(t, err)
+		require.NoError(t, holder.Commit(ctx))
 
-	holder, err := env.app.Pool.Begin(ctx)
-	require.NoError(t, err)
-	defer func() { _ = holder.Rollback(ctx) }()
-	_, err = db.New(holder).GetTodoListForUpdate(ctx, id)
-	require.NoError(t, err)
+		result := <-waiter
+		require.NoError(t, result.err)
+		assert.Equal(t, "after", result.row.Name, "the waiter reads the committed row")
+	})
 
-	type locked struct {
-		row db.TodoList
-		err error
-	}
-	waiter := make(chan locked, 1)
-	go func() {
-		row, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
-			return db.New(tx).GetTodoListForUpdate(ctx, id)
+	// A todo insert's foreign key check takes FOR KEY SHARE on its list until it commits; the update lock doesn't wait
+	// for it.
+	t.Run("doesn't wait on a todo being created", func(t *testing.T) {
+		resetDB(t)
+		ctx := context.Background()
+		id := uuid.New()
+		_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "list", CreatedByUserID: "u"})
+		require.NoError(t, err)
+
+		creating, err := env.app.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = creating.Rollback(ctx) }()
+		_, err = creating.Exec(ctx, "SELECT 1 FROM todo_list WHERE id = $1 FOR KEY SHARE", id)
+		require.NoError(t, err)
+
+		_, err = database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
+			require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
+			row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
+			return row, repository.Wrap(err)
 		}, plain[error])
-		waiter <- locked{row, err}
-	}()
-	select {
-	case <-waiter:
-		t.Fatal("the second lock was granted while the first was held")
-	case <-time.After(100 * time.Millisecond):
-	}
+		assert.NoError(t, err)
+	})
 
-	_, err = db.New(holder).UpdateTodoList(ctx, db.UpdateTodoListParams{ID: id, Name: "after", CreatedByUserID: "u", Version: 1})
-	require.NoError(t, err)
-	require.NoError(t, holder.Commit(ctx))
-
-	result := <-waiter
-	require.NoError(t, result.err)
-	assert.Equal(t, "after", result.row.Name, "the waiter reads the committed row")
-}
-
-// A todo insert's foreign key check takes FOR KEY SHARE on its list until it commits; the update lock doesn't wait
-// for it.
-func TestLockDoesNotWaitOnATodoBeingCreated(t *testing.T) {
-	resetDB(t)
-	ctx := context.Background()
-	id := uuid.New()
-	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "list", CreatedByUserID: "u"})
-	require.NoError(t, err)
-
-	creating, err := env.app.Pool.Begin(ctx)
-	require.NoError(t, err)
-	defer func() { _ = creating.Rollback(ctx) }()
-	_, err = creating.Exec(ctx, "SELECT 1 FROM todo_list WHERE id = $1 FOR KEY SHARE", id)
-	require.NoError(t, err)
-
-	_, err = database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
-		require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
-		row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
-		return row, repository.Wrap(err)
-	}, plain[error])
-	assert.NoError(t, err)
-}
-
-func TestLockTimeout(t *testing.T) {
-	resetDB(t)
-	ctx := context.Background()
-	id := uuid.New()
-	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "locked", CreatedByUserID: "u"})
-	require.NoError(t, err)
-
-	holder, err := env.app.Pool.Begin(ctx)
-	require.NoError(t, err)
-	defer func() { _ = holder.Rollback(ctx) }()
-	_, err = db.New(holder).GetTodoListForUpdate(ctx, id)
-	require.NoError(t, err)
-
-	_, err = database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
-		require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
-		row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
-		return row, repository.Wrap(err)
-	}, plain[error])
-	assert.ErrorIs(t, err, repository.ErrLockTimeout)
-}
-
-// TestInReadSnapshotHidesConcurrentWrites checks that a paged listing's count and page come from one
-// snapshot: a list committed by another connection mid-transaction is invisible to both.
-func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
-	resetDB(t)
-	ctx := context.Background()
-	repo := todolist.NewRepository()
-	existing, later := uuid.New(), uuid.New()
-	_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: existing, Name: "existing", CreatedByUserID: "u"})
-	require.NoError(t, err)
-	ids := []uuid.UUID{existing, later}
-
-	totals, err := database.InReadSnapshot(ctx, env.app.Pool, func(tx pgx.Tx) ([2]int64, error) {
-		before, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
+	t.Run("gives up after the lock timeout", func(t *testing.T) {
+		resetDB(t)
+		ctx := context.Background()
+		id := uuid.New()
+		_, err := db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "locked", CreatedByUserID: "u"})
 		require.NoError(t, err)
-		_, err = db.New(env.app.Pool).InsertTodoList(ctx, db.InsertTodoListParams{ID: later, Name: "later", CreatedByUserID: "u"})
+
+		holder, err := env.app.Pool.Begin(ctx)
 		require.NoError(t, err)
-		after, err := repo.ListByIDs(ctx, tx, ids, 20, 1)
+		defer func() { _ = holder.Rollback(ctx) }()
+		_, err = db.New(holder).GetTodoListForUpdate(ctx, id)
 		require.NoError(t, err)
-		assert.Len(t, after.Data, 1)
-		return [2]int64{before.TotalRows, after.TotalRows}, nil
-	}, plain[error])
-	require.NoError(t, err)
-	assert.Equal(t, [2]int64{1, 1}, totals)
+
+		_, err = database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
+			require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
+			row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
+			return row, repository.Wrap(err)
+		}, plain[error])
+		assert.ErrorIs(t, err, repository.ErrLockTimeout)
+	})
 }
 
 // TestRequestTracing checks that database, Redis and OpenFGA spans nest under the request's server

@@ -13,7 +13,18 @@ OpenFGA: `make test-integration`. Docker must be running.
 
 - **Containers.** `TestMain` starts Postgres, Valkey and OpenFGA with Testcontainers once per run. It applies
   `db/migrations` with the dbmate Go library, and creates the OpenFGA store from `fga/authorization-model.fga`.
-- **Isolation.** Each test calls `resetDB(t)`, which truncates the tables.
+- **Isolation.** Each subtest starts with `resetDB(t)`, which truncates the tables, or `signedIn(t)`, which also
+  returns the default user's client. It builds its own data, so it can run alone and in any order.
+- **Layout.** A file covers one area, such as todo lists, sessions or jobs. Each top-level test is a group: one
+  endpoint or topic, such as `TestTodoListUpdate` or `TestSessionRefresh`. Each subtest is one behaviour, named as a
+  sentence: `t.Run("returns 404 for an unknown list", ...)`. A table drives the subtests where cases differ only in
+  their data. Names contain no `/`, which `-run` uses to separate a group from its subtests.
+- **Running part of the suite.** A group, or one case in it:
+
+  ```bash
+  go test -tags integration ./test/integration -run 'TestTodoListUpdate'
+  go test -tags integration ./test/integration -run 'TestTodoListUpdate/clears'
+  ```
 - **Full stack.** The fully wired app runs in an `httptest.Server`. `newClient(t, userID)` signs a user in by writing a
   session to Redis and signing its cookie.
 - **No Discord.** A stand-in for Discord's token and identity endpoints runs in the test process, so sign-in and session
