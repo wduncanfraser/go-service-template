@@ -88,7 +88,7 @@ func TestLoadJobsDefaultsAndDurations(t *testing.T) {
 	setRequired(t)
 	cfg, err := config.Load()
 	require.NoError(t, err)
-	assert.Equal(t, config.Jobs{Workers: 2, Retention: 14 * 24 * time.Hour, PollInterval: time.Second}, cfg.Jobs)
+	assert.Equal(t, config.Jobs{Workers: 8, Retention: 14 * 24 * time.Hour, PollInterval: time.Second}, cfg.Jobs)
 
 	t.Setenv("JOBS_RETENTION", "72h")
 	t.Setenv("JOBS_POLL_INTERVAL", "500ms")

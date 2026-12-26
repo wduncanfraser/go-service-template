@@ -111,7 +111,7 @@ Settings come from environment variables; unset ones take the defaults.
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / `valkey` | Valkey, for sessions |
 | `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's API |
 | `OPENFGA_STORENAME` / `OPENFGA_STOREID` | `todo` / unset | The store; set the id in any shared environment |
-| `JOBS_WORKERS` | `2` | [Background jobs](docs/background-jobs.md) this replica runs at once; `0` runs none |
+| `JOBS_WORKERS` | `8` | [Background jobs](docs/background-jobs.md) this replica runs at once; `0` runs none |
 | `JOBS_RETENTION` | `336h` | How long a dead or orphaned job is kept before it's purged (14 days) |
 | `JOBS_POLL_INTERVAL` | `1s` | How long an idle job worker waits before looking for due jobs again |
 | `IDEMPOTENCY_TTL` | `24h` | How long an `Idempotency-Key` is remembered; a retry after this creates again |
