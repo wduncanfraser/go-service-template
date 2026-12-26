@@ -35,6 +35,18 @@ service. Opt in with the standard variables, which `autoexport` reads:
 OTEL_TRACES_EXPORTER=otlp OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 make run
 ```
 
+**Sampling.** By default every request is traced (`parentbased_always_on`): its spans are recorded and, with export
+on, sent. Under heavy traffic that costs CPU in the service and storage in the backend. The usual setting in production
+is to keep a share of traces, chosen by trace id:
+
+```bash
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1   # keep 10% of new traces
+```
+
+A request that arrives with a `traceparent` follows the caller's choice, so each trace is kept or dropped whole. A
+request that isn't sampled still has a trace id in its logs and passes it on to OpenFGA; only its spans aren't recorded.
+
 `TestRequestTracing` checks that the database, Redis and OpenFGA spans nest under the request's server span, and that
 consecutive requests get separate traces.
 
