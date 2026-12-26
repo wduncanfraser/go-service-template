@@ -101,10 +101,10 @@ Settings come from environment variables; unset ones take the defaults.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SERVER_PORT` | `8080` | Listen port for the API, sign-in and logout |
-| `SERVER_MANAGEMENT_PORT` | `9090` | Listen port for `/health/live`, `/health/ready` and `/metrics`; don't expose it publicly |
+| `SERVER_MANAGEMENT_PORT` | `9090` | Listen port for `/health/live`, `/health/ready`, `/metrics` and `/logging`; don't expose it publicly |
 | `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests and running jobs may finish after a shutdown signal |
 | `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB) | Largest API request body; a larger one is a 413 |
-| `LOG_LEVEL` | `INFO` | Minimum log level |
+| `LOG_LEVEL` | `INFO` | Minimum log level at startup; change it while the service runs with `/logging` on the management port |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` / `DATABASE_PASSWORD` | `todo` / `todo` | Database role and password |
 | `DATABASE_POOLSIZE` | `10` | Maximum pool connections |
