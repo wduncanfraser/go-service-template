@@ -222,6 +222,9 @@ whose `*KeyReusedError` is the one case a caller acts on.
     user's client) and builds its own data with helpers such as `createList`; `-shuffle=on` checks the order;
   - `runDueJobs(t)` runs enqueued jobs; run a recurring job's handler directly, since `resetDB` deletes the schedule;
   - use `newClient(t, userID)` for an authenticated client (redirects aren't followed);
+  - every client checks each `/api/v1` response against the bundled spec (`contractCheckingTransport`), so a wrong
+    status, a missing `ETag` or an undocumented member fails the test; a test that must receive an off-contract
+    response needs its own `http.Client`;
   - use `fgaTuples` / `grant` for OpenFGA assertions and setup;
   - use `newApp(ctx, tp)` when a test needs its own tracer provider.
 

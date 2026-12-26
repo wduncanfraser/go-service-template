@@ -27,6 +27,11 @@ OpenFGA: `make test-integration`. Docker must be running.
   ```
 - **Full stack.** The fully wired app runs in an `httptest.Server`. `newClient(t, userID)` signs a user in by writing a
   session to Redis and signing its cookie.
+- **Responses checked against the contract.** Every test client checks each `/api/v1` response against the bundled
+  spec (`response_contract_test.go`): the status, the content type, the body and declared headers such as `ETag`. A
+  member the spec doesn't list breaks it too. A response that breaks the contract fails the request, and so the test.
+  Requests are checked at runtime, so the contract is checked in both directions. Paths the spec doesn't describe, and
+  requests that match no operation (404, 405), aren't checked. `TestResponseContract` proves the check runs.
 - **No Discord.** A stand-in for Discord's token and identity endpoints runs in the test process, so sign-in and session
   refresh run without Discord.
 - **Coverage.** Create, read, update and delete; validation; paging; isolation between users; viewer and editor sharing;
