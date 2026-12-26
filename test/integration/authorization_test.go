@@ -57,6 +57,44 @@ func TestCheckDistinguishesNotFoundFromForbidden(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{list.ID}, ids)
 }
 
+func TestDeleteTuples(t *testing.T) {
+	// shared writes a list owned by one user and viewed by another, with one todo, and returns them.
+	shared := func(t *testing.T) (*authorization.OpenFGAService, authorization.TodoList, string, string, authorization.Tuple) {
+		t.Helper()
+		authz := newAuthz(t)
+		list := authorization.TodoList{ID: uuid.New()}
+		owner, viewer := uuid.NewString(), uuid.NewString()
+		link := authorization.ResourceRelation{
+			Child: authorization.Todo{ID: uuid.New(), ListID: list.ID}, Relation: authorization.RelationParentList, Parent: list,
+		}
+		require.NoError(t, authz.WriteTuples(t.Context(),
+			authorization.UserRelation{UserID: owner, Relation: authorization.RelationOwner, Resource: list},
+			authorization.UserRelation{UserID: viewer, Relation: authorization.RelationViewer, Resource: list},
+			link,
+		))
+		return authz, list, owner, viewer, link
+	}
+
+	t.Run("deletes exactly the tuples given", func(t *testing.T) {
+		authz, list, owner, viewer, link := shared(t)
+		require.NoError(t, authz.DeleteTuples(t.Context(),
+			authorization.UserRelation{UserID: viewer, Relation: authorization.RelationViewer, Resource: list}, link))
+
+		assert.IsType(t, &authorization.NotFoundError{}, authz.Check(t.Context(), viewer, authorization.CanRead, list))
+		assert.NoError(t, authz.Check(t.Context(), owner, authorization.CanDelete, list), "the owner's tuple stays")
+		assert.Empty(t, fgaTuples(t, "todo:", "todo_list:"+list.ID.String(), "parent_list"))
+	})
+
+	t.Run("deletes all or nothing: a tuple that doesn't exist fails the whole write", func(t *testing.T) {
+		authz, list, _, viewer, _ := shared(t)
+		err := authz.DeleteTuples(t.Context(),
+			authorization.UserRelation{UserID: viewer, Relation: authorization.RelationViewer, Resource: list},
+			authorization.UserRelation{UserID: uuid.NewString(), Relation: authorization.RelationEditor, Resource: list})
+		require.ErrorIs(t, err, authorization.ErrWriteFailed)
+		assert.NoError(t, authz.Check(t.Context(), viewer, authorization.CanRead, list), "the viewer's tuple stays")
+	})
+}
+
 // TestDeleteAllTuplesForChunks deletes more tuples than one OpenFGA write accepts, which exercises
 // the chunked, non-transactional path and its per-chunk failure check.
 func TestDeleteAllTuplesForChunks(t *testing.T) {
