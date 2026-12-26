@@ -16,7 +16,7 @@ what runs and what each piece needs.
 - unit and integration tests, with coverage and test results uploaded to Codecov (`codecov.yml`; needs a `CODECOV_TOKEN`
   secret);
 - API codegen drift: re-bundle the contracts, run oapi-codegen, then `git diff`;
-- DB codegen drift: run the migrations image (which rewrites the schema dump) and sqlc, then `git diff`;
+- DB codegen drift: run the migrations image's `dev` target (which rewrites the schema dump) and sqlc, then `git diff`;
 - image pin drift: `scripts/check-image-pins.sh`;
 - Docker builds of the service and migrations images, each with a Trivy scan.
 
