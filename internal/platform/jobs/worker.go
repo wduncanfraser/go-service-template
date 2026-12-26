@@ -160,8 +160,9 @@ func (w *Worker) Kinds() []string { return slices.Clone(w.kinds) }
 // due. After a failed claim, such as during a database outage, it waits twice as long each time, up to
 // maxClaimBackoff, so the outage isn't logged every poll.
 //
-// Jobs run on jobCtx, which ctx's cancellation doesn't reach, so shutdown lets them finish. Cancel jobCtx to stop
-// the ones still running: another worker reclaims each once its lease passes.
+// Claims run on ctx, so shutdown also ends one in progress, and no job starts after it. Jobs run on jobCtx, which
+// ctx's cancellation doesn't reach, so shutdown lets them finish. Cancel jobCtx to stop the ones still running:
+// another worker reclaims each once its lease passes.
 func (w *Worker) Run(ctx, jobCtx context.Context) {
 	var wg sync.WaitGroup
 	if w.workers > 0 {
@@ -171,7 +172,7 @@ func (w *Worker) Run(ctx, jobCtx context.Context) {
 		wg.Go(func() {
 			failures := 0
 			for ctx.Err() == nil {
-				ran, err := w.claimAndRun(jobCtx, 1)
+				ran, err := w.claimAndRun(ctx, jobCtx, 1)
 				if err != nil {
 					failures++
 				} else {
@@ -213,23 +214,26 @@ func claimWait(poll time.Duration, failures int) time.Duration {
 // therefore claim one job at a time: a slow job holds only its own loop. Calling this with a larger limit suits
 // tests and one-off runs, not a worker loop.
 func (w *Worker) RunDue(ctx context.Context, limit int) int {
-	ran, _ := w.claimAndRun(ctx, limit)
+	ran, _ := w.claimAndRun(ctx, ctx, limit)
 	return ran
 }
 
-// claimAndRun is RunDue, also returning the error if the claim failed (it's logged here).
-func (w *Worker) claimAndRun(ctx context.Context, limit int) (int, error) {
+// claimAndRun is RunDue, claiming on claimCtx and running the jobs on jobCtx, also returning the error if the
+// claim failed (it's logged here, unless claimCtx ended it).
+func (w *Worker) claimAndRun(claimCtx, jobCtx context.Context, limit int) (int, error) {
 	if !w.registered.Load() {
-		w.registerSchedules(ctx)
+		w.registerSchedules(claimCtx)
 	}
-	jobs, err := w.repo.claim(ctx, w.pool, w.kinds, limit, w.lease)
+	jobs, err := w.repo.claim(claimCtx, w.pool, w.kinds, limit, w.lease)
 	if err != nil {
-		w.logger.ErrorContext(ctx, "couldn't claim jobs", slog.Any("error", err))
+		if claimCtx.Err() == nil {
+			w.logger.ErrorContext(claimCtx, "couldn't claim jobs", slog.Any("error", err))
+		}
 		return 0, err
 	}
 	var wg sync.WaitGroup
 	for _, job := range jobs {
-		wg.Go(func() { w.run(ctx, job) })
+		wg.Go(func() { w.run(jobCtx, job) })
 	}
 	wg.Wait()
 	return len(jobs), nil

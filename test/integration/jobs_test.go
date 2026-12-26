@@ -148,6 +148,37 @@ func TestStartedWorkersRunEnqueuedJobsUntilStopped(t *testing.T) {
 	assert.Equal(t, 3, handler.runCount())
 }
 
+func TestAClaimInProgressWhenShutdownStartsRunsNoJob(t *testing.T) {
+	resetDB(t)
+	handler := &flaky{}
+	worker := newWorker(t, 1, handler)
+	enqueueFlaky(t, 0, 0)
+	// Holds the worker's claim until the test releases the table.
+	lock, err := env.app.Pool.Begin(t.Context())
+	require.NoError(t, err)
+	defer func() { _ = lock.Rollback(context.Background()) }()
+	_, err = lock.Exec(t.Context(), "LOCK TABLE job IN ACCESS EXCLUSIVE MODE")
+	require.NoError(t, err)
+
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		worker.Run(ctx, context.WithoutCancel(ctx))
+		close(done)
+	}()
+	time.Sleep(300 * time.Millisecond) // the claim is waiting for the lock
+	stop()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the worker kept waiting on its claim after shutdown started")
+	}
+	require.NoError(t, lock.Rollback(t.Context()))
+	assert.Zero(t, handler.runCount())
+	assert.Equal(t, 1, jobCount(t, flakyKind))
+}
+
 func TestFailedJobIsRetriedLaterAndDeletedOnceItSucceeds(t *testing.T) {
 	resetDB(t)
 	worker := newWorker(t, 0, &flaky{})
