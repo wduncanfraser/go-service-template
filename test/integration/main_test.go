@@ -377,8 +377,9 @@ func resetDB(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// runDueJobs runs the jobs that are due, as a worker would (the test app runs none of its own). These include
-// the recurring ones, which the first run registers.
+// runDueJobs runs the jobs that are due, as a worker would (the test app runs none of its own). Use it for enqueued
+// jobs. The recurring ones are registered by the first run in the process, and a later resetDB deletes them, so a
+// test runs a recurring job's handler directly.
 func runDueJobs(t *testing.T) {
 	t.Helper()
 	env.app.Jobs.RunDue(t.Context(), 100)

@@ -216,7 +216,11 @@ whose `*KeyReusedError` is the one case a caller acts on.
   are several cases.
 - **Integration tests** are in `test/integration` (`//go:build integration`):
   - shared containers and the app are started in `TestMain`;
-  - call `resetDB(t)` at the start of each test;
+  - a file is an area, a top-level test a group (an endpoint or topic), and a subtest one
+    behaviour named as a sentence, with no `/`; at most two levels, and tables where cases differ only in data;
+  - every subtest is independent: it starts with `resetDB(t)` (or `signedIn(t)`, which also returns the default
+    user's client) and builds its own data with helpers such as `createList`; `-shuffle=on` checks the order;
+  - `runDueJobs(t)` runs enqueued jobs; run a recurring job's handler directly, since `resetDB` deletes the schedule;
   - use `newClient(t, userID)` for an authenticated client (redirects aren't followed);
   - use `fgaTuples` / `grant` for OpenFGA assertions and setup;
   - use `newApp(ctx, tp)` when a test needs its own tracer provider.
