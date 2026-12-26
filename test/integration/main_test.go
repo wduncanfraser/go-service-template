@@ -360,11 +360,16 @@ func hostPort(rawURL string) (string, int, error) {
 	return host, p, err
 }
 
-// resetDB truncates every table, so each test starts empty. OpenFGA tuples are left in place: ids
-// are random per test, so leftovers never collide.
+// resetDB truncates every table but dbmate's, so each test starts empty and a new table needs no change here.
+// OpenFGA tuples are left in place: ids are random per test, so leftovers never collide.
+const truncateAllTables = `DO $$ BEGIN EXECUTE (
+	SELECT 'TRUNCATE TABLE ' || string_agg(format('%I', tablename), ', ')
+	FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'
+); END $$`
+
 func resetDB(t *testing.T) {
 	t.Helper()
-	_, err := env.app.Pool.Exec(context.Background(), "TRUNCATE TABLE todo, todo_list, job, idempotency_key")
+	_, err := env.app.Pool.Exec(context.Background(), truncateAllTables)
 	require.NoError(t, err)
 }
 

@@ -9,8 +9,10 @@ of the schema in `db/schema.sql`; commit it with the migration.
 
 To change the schema or a query:
 
-1. Create a migration with `dbmate new <name>`, or edit a query in `db/queries/*.sql`.
-2. Apply a migration with `dbmate up`. This also rewrites `db/schema.sql`.
+1. Create a migration, or edit a query in `db/queries/*.sql`. A migration is a file
+   `db/migrations/<YYYYMMDDHHMMSS>_<name>.sql` with a `-- migrate:up` section and a `-- migrate:down` section;
+   `dbmate new <name>` writes one, if you have dbmate installed.
+2. Apply a migration to the compose database: `docker compose up db dbmate`. This also rewrites `db/schema.sql`.
 3. Run `make generate-db`. sqlc reads the schema from `db/migrations` and the queries from `db/queries/*.sql`, so it
    needs no live database. The generated code is in `internal/gen/db/`; never edit it. CI fails if it drifts.
 
