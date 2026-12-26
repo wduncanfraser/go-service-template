@@ -57,15 +57,26 @@ tests apply the same migrations with the dbmate Go library, versioned in `go.mod
   `preStop` delay plus the shutdown time. With the defaults that's 5 + 15 + 10 seconds, exactly 30, with nothing to
   spare: set it to 40.
 
+## Ports
+
+The service listens on two ports:
+
+- **`SERVER_PORT` (8080)** serves the API, sign-in and logout. Route this one through the ingress.
+- **`SERVER_MANAGEMENT_PORT` (9090)** serves `/health/live`, `/health/ready` and `/metrics`, without authentication.
+  Never route it through an ingress: kubelet probes and Prometheus reach the pod's ports directly. A NetworkPolicy can
+  limit it further, for example to the monitoring namespace.
+
+The API port answers 404 on the management paths, so exposing it never exposes them.
+
 ## Health probes
 
 - **Which endpoint.** On Kubernetes, point the `livenessProbe` at `/health/live`, and the `readinessProbe` (and a
-  `startupProbe`, if you use one) at `/health/ready`.
+  `startupProbe`, if you use one) at `/health/ready`, both on the management port.
 - **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
   balancer instead of restarting them, which wouldn't bring the dependency back.
-- **Not public.** Probes reach the pod directly, so keep `/health/live` and `/health/ready` off the public ingress, like
-  [`/metrics`](#metrics). A failing check's entry in `/health/ready`'s body includes its error, which names hosts and
-  the database user.
+- **Not public.** A failing check's entry in `/health/ready`'s body includes its error, which names hosts and the
+  database user. That's one reason the management port stays inside the cluster.
+- **During shutdown.** The management port closes last, so the probes keep answering while in-flight requests finish.
 - **Bounded waits.** Each statement is bounded by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)), so a stalled one fails and gives its connection back. A wait for a pool
   connection ends with the request: when the client goes away, or a job run's timeout passes.
@@ -79,5 +90,5 @@ What the endpoints check is in [Observability](observability.md#health).
 
 ## Metrics
 
-`/metrics` is served on the API's port, without authentication. Don't route it through the public ingress: let
-Prometheus scrape the pod directly. Then only what runs inside the cluster can read the service's metrics.
+`/metrics` is served on the management port, without authentication. Point Prometheus at that port on the pod. Then
+only what runs inside the cluster can read the service's metrics.
