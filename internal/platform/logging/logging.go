@@ -24,6 +24,7 @@ func New(w io.Writer, level string) *slog.Logger {
 
 // contextHandler adds request_id, trace_id and span_id from the record's context. Use the
 // *Context logging methods (slog.InfoContext, logger.ErrorContext, ...) so the context reaches it.
+// They're top-level fields unless the logger has a group (WithGroup), whose members they then become.
 type contextHandler struct{ slog.Handler }
 
 func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
