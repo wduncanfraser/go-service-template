@@ -3,6 +3,7 @@
 package repository
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -62,19 +63,30 @@ func ExpectOne(rows int64, err error) error {
 	}
 }
 
-// ReplaceNotFound returns replacement if err is ErrNotFound and err otherwise. Services use it to
-// turn a missing row into their own resource-specific not-found error.
-func ReplaceNotFound(err, replacement error) error {
-	if errors.Is(err, ErrNotFound) {
-		return replacement
-	}
-	return err
-}
-
 // IgnoreNotFound returns nil for ErrNotFound and err otherwise.
 func IgnoreNotFound(err error) error {
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+// Opaque wraps err for the callers of a mechanism built on a repository, such as the job queue. Its message keeps
+// err's, for the logs, but the repository's sentinels and pgx's types can't be matched through it, so callers can't
+// come to depend on how the mechanism stores things. Context cancellation and deadlines still match, so a request
+// whose client went away is still recognized.
+func Opaque(msg string, err error) error {
+	return &opaqueError{msg: msg, err: err}
+}
+
+type opaqueError struct {
+	msg string
+	err error
+}
+
+func (e *opaqueError) Error() string { return e.msg + ": " + e.err.Error() }
+
+// Is matches only context cancellation and deadlines; there's no Unwrap, so nothing else in the chain matches.
+func (e *opaqueError) Is(target error) bool {
+	return (target == context.Canceled || target == context.DeadlineExceeded) && errors.Is(e.err, target)
 }

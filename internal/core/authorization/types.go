@@ -47,7 +47,9 @@ func ResourceTypeNamed(name string) (ResourceType, bool) {
 // Resource identifies something a Permission is checked against and tuples are written about.
 //
 // The interface is closed (sealed) by its unexported method: only this package declares resources,
-// so the OpenFGA mapping can switch over every case.
+// so the OpenFGA mapping can switch over every case. gochecksumtype checks that it does.
+//
+//sumtype:decl
 type Resource interface {
 	ResourceID() uuid.UUID
 	ResourceType() ResourceType
@@ -109,7 +111,10 @@ const (
 	RelationParentList = "parent_list"
 )
 
-// Tuple is a relationship to write or delete: a UserRelation or a ResourceRelation.
+// Tuple is a relationship to write or delete: a UserRelation or a ResourceRelation. The interface is sealed like
+// Resource, and gochecksumtype checks type switches over it.
+//
+//sumtype:decl
 type Tuple interface{ sealedTuple() }
 
 // UserRelation assigns a relation directly between a user and a resource (e.g. owner).
