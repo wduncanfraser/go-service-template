@@ -233,8 +233,9 @@ whose `*KeyReusedError` is the one case a caller acts on.
 dbmate: create with `dbmate new <name>`, apply with `dbmate up` (this re-dumps `db/schema.sql`). Then run
 `make generate-db`.
 
-`db/Dockerfile` is the migrations image (dbmate + baked-in migrations, non-root, no schema dump), used by compose
-(with dev overrides) and CI. Its `FROM` is the only dbmate image pin.
+`db/Dockerfile` is the migrations image (dbmate's static binary + baked-in migrations on distroless nonroot, no schema
+dump). Its `dev` target is the upstream dbmate image, which has `pg_dump`: compose and CI's schema check use it with
+`db/` mounted. The `dev` stage's `FROM` is the only dbmate image pin.
 
 ### Image pins
 
