@@ -70,7 +70,8 @@ constructed in `internal/app/app.go`.
     handlers there.
 - **`service.go`**: business logic.
   - Validate input, then `authz.Check`, *before* opening a transaction.
-  - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, error) {...})`.
+  - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, Error) {...}, unexpected)`: the callback returns the
+    feature's `Error`, and a failed begin or commit goes through the mapper.
   - Every pool connection has `statement_timeout` (`DATABASE_STATEMENTTIMEOUT`); a cancelled statement fails the
     call, so a 500. There's no acquire timeout: a wait for a connection ends with the context (the request's, or a job
     handler's timeout). The worker's own queue queries have no deadline: a claim ends when shutdown starts, the
@@ -107,23 +108,27 @@ Errors are returned values, never panics. Lower layers return `(T, error)`; feat
 `Error`.
 
 - **Repository** returns sentinels: `repository.ErrNotFound`, `ErrConstraintViolation`, `ErrLockTimeout`.
-- **Authorization** returns:
-  - `authorization.ErrNotFound`, meaning no access at all (→ 404);
+- **Authorization**: `Check` returns a sealed `authorization.CheckError` (`//sumtype:decl`):
+  - `*authorization.NotFoundError`, meaning no access at all (→ 404);
   - `*authorization.ForbiddenError`, meaning the user can read but lacks the permission (→ 403);
-  - `ErrCheckFailed` / `ErrWriteFailed`, which are infrastructure failures and become 500s.
+  - `*authorization.CheckFailedError`, an infrastructure failure (→ 500).
+  The other methods can only fail one way: an error wrapping `ErrCheckFailed` / `ErrWriteFailed` (→ 500).
 - **Features** each define a sealed `Error` interface (`errors.go`, `//sumtype:decl`, closed by an unexported
   method): `*NotFoundError` (todo also `*ListNotFoundError`), `*ForbiddenError`, `*ValidationError`,
   `*IdempotencyKeyReusedError`, `*PreconditionFailedError` and `*UnexpectedError` (→ 500). Service methods return
-  `(T, Error)`, not `(T, error)`, so the compiler rejects a failure left unconverted. They convert each failure where
-  it arises: `fromCheck` (authorization), `fromRepository` (where a missing row is the caller's not found),
-  `unexpected` (where any failure is a 500) and `fromTx` (what a transaction returns, where a missing row is also
-  unexpected); the feature's `Validate` returns its `*ValidationError` as an `Error`. The handler's `mapError` is a
+  `(T, Error)`, not `(T, error)`, and so do their transaction callbacks (`database.InTx` and `idempotency.Run` take
+  the callback's error type and a mapper), so the compiler rejects a failure left unconverted anywhere in a service.
+  They convert each failure where it arises: `fromCheck` (a `CheckError`), `fromIdempotency` (an `idempotency.Error`),
+  `fromRepository` (where a missing row is the caller's not found) and `unexpected` (where any failure is a 500); the
+  feature's `Validate` returns its `*ValidationError` as an `Error`. `fromCheck` and `fromIdempotency` are type
+  switches, so a new case in either sealed type fails lint until every feature maps it. The handler's `mapError` is a
   type switch over it; golangci-lint's `gochecksumtype` fails if a case is missing, even with a `default` (as
   `exhaustive` does for enum switches). Each wrapper unwraps to its cause, so the logs and the client-went-away check
   still see it.
 - **Validation** failures are `validation.Errors`, wrapped in the feature's `*ValidationError` (→ 422); each rule's
   `Failure` carries a `validation.Code`, the error item's `code`.
-- **Mechanisms** (jobs, idempotency) return opaque errors (`repository.Opaque`), apart from `idempotency.ErrKeyReused`.
+- **Mechanisms**: `jobs.Enqueue` returns an opaque error (`repository.Opaque`); `idempotency.Run` reports its own
+  failures as a sealed `idempotency.Error` (`*KeyReusedError`, or `*UnexpectedError` with an opaque cause).
 - **`api.ErrorWriter`** renders RFC 9457 Problem Details for handler errors, spec-validation failures (400) and
   panics. Anything that isn't an `*api.Error` becomes a generic 500, and its cause is logged, never returned.
 - Use `errors.Is` / `errors.As`. golangci-lint's `errorlint` enforces this.
@@ -182,17 +187,18 @@ The two creates take an optional `Idempotency-Key` header. The handler builds a 
 `idempotency.NewRequest(ctx, userID, req.Params.IdempotencyKey, http.StatusCreated, render)` (the fingerprint comes from
 `FingerprintRequests`; `render` maps the created value to its contract body) and answers with
 `api.StoredResponse(*out.Response)` when the outcome has one. The service runs its create through `idempotency.Run(ctx,
-s.idem, tx, req, create)` inside its `database.InTx` (`s.idem` is the `*idempotency.Keys` from
+s.idem, tx, req, create, fromIdempotency)` inside its `database.InTx` (`s.idem` is the `*idempotency.Keys` from
 `idempotency.NewKeys(ttl)`), so the key row (`idempotency_key`, read and written by the unexported
 `idempotencyRepository`) commits with the resource. A key reused with a different fingerprint is
-`idempotency.ErrKeyReused` → the service's `*IdempotencyKeyReusedError` → `api.IdempotencyKeyReused` (a 422 with a
+`*idempotency.KeyReusedError` → the service's `*IdempotencyKeyReusedError` → `api.IdempotencyKeyReused` (a 422 with a
 `header` error item). Expiry is `IDEMPOTENCY_TTL`; `idempotency.PurgeJobHandler` (`idempotency.purge_expired`) deletes
 expired rows. Semantics are in `docs/idempotency.md`.
 
 Both packages keep the same boundary, as should any mechanism reused across features: export only what using it takes
 plus the caller's transaction (`db.DBTX`), and keep the repository and its row types unexported. Their failures are
 opaque (`repository.Opaque`): the message keeps the cause for the logs, but callers can't match the repository's
-sentinels or pgx's types through it, only context cancellation. `ErrKeyReused` is the one error a caller can match.
+sentinels or pgx's types through it, only context cancellation. `idempotency.Run` wraps them in its sealed `Error`,
+whose `*KeyReusedError` is the one case a caller acts on.
 
 ### Observability
 

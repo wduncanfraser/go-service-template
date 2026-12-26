@@ -147,37 +147,44 @@ func findStoreID(ctx context.Context, client *fgaclient.OpenFgaClient, name stri
 }
 
 // Check implements Service. A denied permission is followed by a can_read check, to tell "no access
-// at all" (ErrNotFound) from "can see it, can't do this" (*ForbiddenError).
-func (s *OpenFGAService) Check(ctx context.Context, userID string, permission Permission, resource Resource) error {
+// at all" (*NotFoundError) from "can see it, can't do this" (*ForbiddenError).
+func (s *OpenFGAService) Check(
+	ctx context.Context, userID string, permission Permission, resource Resource,
+) CheckError {
 	obj := fgaObject(resource)
 	ctx, span := s.startSpan(ctx, "openfga.check", attribute.String("openfga.object", obj),
 		attribute.String("openfga.relation", permission.Relation()))
 	defer span.End()
 
 	err := s.check(ctx, userID, permission, resource)
-	return s.finish(ctx, span, err)
+	if err != nil {
+		s.record(ctx, span, err)
+	}
+	return err
 }
 
-func (s *OpenFGAService) check(ctx context.Context, userID string, permission Permission, resource Resource) error {
+func (s *OpenFGAService) check(
+	ctx context.Context, userID string, permission Permission, resource Resource,
+) CheckError {
 	allowed, err := s.allowed(ctx, userID, permission, resource)
 	switch {
 	case err != nil:
-		return err
+		return &CheckFailedError{Cause: err}
 	case allowed:
 		return nil
 	case permission.Relation() == CanRead.Relation():
 		// The denied permission was itself "can read": nothing more to learn, no access at all.
-		return ErrNotFound
+		return &NotFoundError{}
 	}
 
 	canRead, err := s.allowed(ctx, userID, CanRead, resource)
 	switch {
 	case err != nil:
-		return err
+		return &CheckFailedError{Cause: err}
 	case canRead:
 		return &ForbiddenError{Resource: resource, Permission: permission}
 	default:
-		return ErrNotFound
+		return &NotFoundError{}
 	}
 }
 
@@ -429,18 +436,23 @@ func (s *OpenFGAService) startSpan(
 	return s.tracer.Start(ctx, name, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(attrs...))
 }
 
-// finish records infrastructure failures on the span and logs them. ErrNotFound and *ForbiddenError
-// are normal permission outcomes, not errors, and neither is a call stopped because the client went away.
+// finish records err (see record) and returns it.
 func (s *OpenFGAService) finish(ctx context.Context, span trace.Span, err error) error {
+	s.record(ctx, span, err)
+	return err
+}
+
+// record records infrastructure failures on the span and logs them. *NotFoundError and *ForbiddenError
+// are normal permission outcomes, not errors, and neither is a call stopped because the client went away.
+func (s *OpenFGAService) record(ctx context.Context, span trace.Span, err error) {
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-		return err
+		return
 	}
 	if errors.Is(err, ErrCheckFailed) || errors.Is(err, ErrWriteFailed) {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "openfga request failed")
 		s.logger.ErrorContext(ctx, "openfga request failed", slog.Any("error", err))
 	}
-	return err
 }
 
 func fgaObject(r Resource) string {

@@ -47,7 +47,7 @@ func TestPanicInTransactionReturnsTheConnection(t *testing.T) {
 	pool := smallPool(t, time.Second)
 
 	assert.Panics(t, func() {
-		_, _ = database.InTx(t.Context(), pool, func(pgx.Tx) (struct{}, error) { panic("boom") })
+		_, _ = database.InTx(t.Context(), pool, func(pgx.Tx) (struct{}, error) { panic("boom") }, plain[error])
 	})
 
 	// The pool has one connection: this waits forever if the panic kept it.
@@ -56,7 +56,7 @@ func TestPanicInTransactionReturnsTheConnection(t *testing.T) {
 	got, err := database.InTx(ctx, pool, func(tx pgx.Tx) (int, error) {
 		var n int
 		return n, tx.QueryRow(ctx, "SELECT 1").Scan(&n)
-	})
+	}, plain[error])
 	require.NoError(t, err)
 	assert.Equal(t, 1, got)
 }

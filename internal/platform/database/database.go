@@ -3,7 +3,6 @@ package database
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 
@@ -62,43 +61,49 @@ func NewPool(ctx context.Context, cfg config.Database, tel *telemetry.Telemetry)
 // InTx runs fn in a transaction, committing if it returns a nil error and rolling back otherwise, including when
 // fn panics.
 //
-// A returned error is the rollback signal. fn's error is returned unwrapped so callers can match it
-// with errors.Is/As.
-func InTx[T any](ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, error)) (T, error) {
-	return inTx(ctx, pool, pgx.TxOptions{}, fn)
+// A returned error is the rollback signal. fn's error is returned unchanged; a failed begin or commit is converted by
+// fromErr, so the caller's error type covers every failure. E should be an interface type: a nil pointer of a
+// concrete type isn't a nil error.
+func InTx[T any, E error](ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, E), fromErr func(error) E) (T, E) {
+	return inTx(ctx, pool, pgx.TxOptions{}, fn, fromErr)
 }
 
 // readSnapshot is a read-only transaction whose statements all see one snapshot.
 var readSnapshot = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 
 // InReadSnapshot runs fn in a REPEATABLE READ READ ONLY transaction, so every statement in fn sees the
-// same snapshot. Use it when several reads must agree, such as a paged listing's count and page.
+// same snapshot. Use it when several reads must agree, such as a paged listing's count and page. Errors are as for
+// InTx.
 //
 // InTx doesn't give that: under Postgres's default isolation (READ COMMITTED) each statement takes a
 // new snapshot, so a write committed between two statements is visible to the second only. A
 // read-only REPEATABLE READ transaction never fails with a serialization error.
-func InReadSnapshot[T any](ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, error)) (T, error) {
-	return inTx(ctx, pool, readSnapshot, fn)
+func InReadSnapshot[T any, E error](
+	ctx context.Context, pool DB, fn func(tx pgx.Tx) (T, E), fromErr func(error) E,
+) (T, E) {
+	return inTx(ctx, pool, readSnapshot, fn, fromErr)
 }
 
-func inTx[T any](ctx context.Context, pool DB, opts pgx.TxOptions, fn func(tx pgx.Tx) (T, error)) (T, error) {
+func inTx[T any, E error](
+	ctx context.Context, pool DB, opts pgx.TxOptions, fn func(tx pgx.Tx) (T, E), fromErr func(error) E,
+) (T, E) {
 	var zero T
+	var noErr E
 	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
-		return zero, fmt.Errorf("begin transaction: %w", err)
+		return zero, fromErr(fmt.Errorf("begin transaction: %w", err))
 	}
 	// A panic in fn skips the rollback below; without this, the connection would never return to the pool. After a
 	// commit or a rollback it does nothing.
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	result, err := fn(tx)
-	if err != nil {
-		if rbErr := tx.Rollback(ctx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
-			return zero, errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
-		}
-		return zero, err
+	result, fnErr := fn(tx)
+	if error(fnErr) != nil {
+		// fn's error stands. If the rollback fails too, pgx closes the connection, so nothing is left to undo.
+		_ = tx.Rollback(ctx)
+		return zero, fnErr
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return zero, fmt.Errorf("commit transaction: %w", err)
+		return zero, fromErr(fmt.Errorf("commit transaction: %w", err))
 	}
-	return result, nil
+	return result, noErr
 }

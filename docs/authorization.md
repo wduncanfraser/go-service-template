@@ -22,8 +22,9 @@ children inherit the parent's permissions. In this template the parent is a todo
 ## Checks
 
 - **404 or 403.** A user with no access at all gets a 404, so the resource's existence isn't revealed. A user who can
-  read the resource but lacks the permission for the action gets a 403. `Check` returns `authorization.ErrNotFound` or a
-  `*ForbiddenError`, telling the two apart by following a denied permission with a `can_read` check.
+  read the resource but lacks the permission for the action gets a 403. `Check` returns an
+  `*authorization.NotFoundError` or a `*ForbiddenError`, telling the two apart by following a denied permission with a
+  `can_read` check. A check that fails outright is a `*CheckFailedError`.
 - **The interface.** Services use the `authorization.Service` interface (implemented by `OpenFGAService`): `Check`,
   `ListResourceIDs`, `WriteTuples`, `DeleteTuples` and `DeleteAllTuplesFor`.
 - **Consistency.** Checks use OpenFGA's default, strong consistency, so a permission change applies from the next
