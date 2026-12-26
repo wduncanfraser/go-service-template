@@ -26,6 +26,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/platform/health"
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
 	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
+	"github.com/wduncanfraser/go-service-template/internal/platform/logging"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 	"github.com/wduncanfraser/go-service-template/internal/todo"
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
@@ -53,6 +54,7 @@ var _ genapi.StrictServerInterface = apiServer{}
 type routerDeps struct {
 	cfg           config.Config
 	logger        *slog.Logger
+	level         *slog.LevelVar
 	telemetry     *telemetry.Telemetry
 	pool          *pgxpool.Pool
 	redis         *redis.Client
@@ -61,13 +63,16 @@ type routerDeps struct {
 	api           apiServer
 }
 
-// newManagementRouter serves the health probes and metrics on the management port. It has none of the API's
+// newManagementRouter serves the health probes, metrics and log level on the management port. It has none of the API's
 // middleware: probes and scrapes aren't traced, logged or counted as requests.
 func newManagementRouter(d routerDeps) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /health/live", health.LiveHandler())
 	mux.Handle("GET /health/ready", health.ReadyHandler(d.pool, d.redis, d.openfga))
 	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
+	logLevel := logging.LevelHandler(d.level, d.logger)
+	mux.Handle("GET /logging", logLevel)
+	mux.Handle("PUT /logging", logLevel)
 	return mux
 }
 

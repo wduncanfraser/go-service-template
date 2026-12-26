@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +29,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
 	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
+	"github.com/wduncanfraser/go-service-template/internal/platform/logging"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 	"github.com/wduncanfraser/go-service-template/internal/todolist"
 )
@@ -287,8 +287,30 @@ func TestManagementPort(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, status(t, env.management.URL+"/login"))
 	})
 
-	t.Run("the API port doesn't serve the probes or metrics", func(t *testing.T) {
-		for _, path := range []string{"/health/live", "/health/ready", "/metrics"} {
+	t.Run("changes the log level", func(t *testing.T) {
+		put := func(level string) *http.Response {
+			req, err := http.NewRequest(http.MethodPut, env.management.URL+"/logging",
+				strings.NewReader(`{"level":"`+level+`"}`))
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			return resp
+		}
+		t.Cleanup(func() { put("info") })
+
+		assert.Equal(t, http.StatusOK, put("debug").StatusCode)
+		resp, err := http.Get(env.management.URL + "/logging")
+		require.NoError(t, err)
+		var body struct{ Level string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		_ = resp.Body.Close()
+		assert.Equal(t, "DEBUG", body.Level)
+		assert.Equal(t, http.StatusBadRequest, put("verbose").StatusCode)
+	})
+
+	t.Run("the API port doesn't serve the probes, metrics or log level", func(t *testing.T) {
+		for _, path := range []string{"/health/live", "/health/ready", "/metrics", "/logging"} {
 			assert.Equal(t, http.StatusNotFound, status(t, env.server.URL+path), path)
 		}
 	})
@@ -302,7 +324,8 @@ func TestStartsWhileDependenciesAreDown(t *testing.T) {
 	cfg.OpenFGA = config.OpenFGA{APIURL: "http://127.0.0.1:1", StoreName: "todo"}
 	tel, err := telemetry.NewForTest(nil)
 	require.NoError(t, err)
-	a, err := app.New(t.Context(), cfg, tel, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	level := logging.NewLevel("info")
+	a, err := app.New(t.Context(), cfg, tel, logging.New(io.Discard, level), level)
 	require.NoError(t, err, "startup doesn't wait for Postgres, Redis or OpenFGA")
 	t.Cleanup(func() { _ = a.Close(context.Background()) })
 

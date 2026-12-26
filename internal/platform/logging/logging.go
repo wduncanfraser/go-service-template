@@ -4,8 +4,10 @@ package logging
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 
 	"go.opentelemetry.io/otel/trace"
@@ -13,13 +15,57 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/platform/httpx"
 )
 
-// New returns a JSON logger at level (DEBUG, INFO, WARN, ERROR; unknown values mean INFO).
-func New(w io.Writer, level string) *slog.Logger {
-	var lvl slog.Level
-	if err := lvl.UnmarshalText([]byte(strings.ToUpper(level))); err != nil {
-		lvl = slog.LevelInfo
+// NewLevel returns a changeable level set to name (DEBUG, INFO, WARN or ERROR, in any case; unknown values mean
+// INFO). Pass it to New, and to LevelHandler to change it while the service runs.
+func NewLevel(name string) *slog.LevelVar {
+	level := new(slog.LevelVar)
+	if lvl, err := parseLevel(name); err == nil {
+		level.Set(lvl)
 	}
-	return slog.New(contextHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{Level: lvl})})
+	return level
+}
+
+// New returns a JSON logger that logs records at level or above.
+func New(w io.Writer, level slog.Leveler) *slog.Logger {
+	return slog.New(contextHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})})
+}
+
+// parseLevel parses a level name in any case.
+func parseLevel(name string) (slog.Level, error) {
+	var lvl slog.Level
+	err := lvl.UnmarshalText([]byte(strings.ToUpper(name)))
+	return lvl, err //nolint:wrapcheck // slog's message names the bad value
+}
+
+// levelBody is GET /logging's answer and PUT /logging's request.
+type levelBody struct {
+	Level string `json:"level"`
+}
+
+// LevelHandler serves the management port's /logging: GET answers {"level":"INFO"}, and PUT {"level":"debug"}
+// changes level and answers the new one. An unknown level, or a body that isn't that JSON, is a 400 and changes
+// nothing. A change is logged with logger at WARN, so it shows at every level but ERROR.
+func LevelHandler(level *slog.LevelVar, logger *slog.Logger) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			var body levelBody
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				http.Error(w, "the body must be {\"level\": \"<level>\"}", http.StatusBadRequest)
+				return
+			}
+			lvl, err := parseLevel(body.Level)
+			if err != nil {
+				http.Error(w, "unknown level: use DEBUG, INFO, WARN or ERROR", http.StatusBadRequest)
+				return
+			}
+			from := level.Level()
+			level.Set(lvl)
+			logger.WarnContext(r.Context(), "log level changed",
+				slog.String("from", from.String()), slog.String("to", lvl.String()))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(levelBody{Level: level.Level().String()})
+	})
 }
 
 // contextHandler adds request_id, trace_id and span_id from the record's context. Use the

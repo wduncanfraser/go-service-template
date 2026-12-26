@@ -9,6 +9,16 @@ traces go nowhere until you turn export on.
   whose client went away before the answer is logged and counted as a 499, not as a server error.
 - **Correlation.** Every line logged with a request's context carries its `request_id`, `trace_id` and `span_id`, so a
   trace leads straight to its logs and back. Log through `logger.*Context(ctx, ...)` to keep them attached.
+- **Levels.** `LOG_LEVEL` sets the level at startup. `/logging` on the management port changes it while the service
+  runs, without a restart that would lose the state you want to look at:
+
+  ```sh
+  curl localhost:9090/logging                                  # {"level":"INFO"}
+  curl -X PUT localhost:9090/logging -d '{"level":"debug"}'    # {"level":"DEBUG"}
+  ```
+
+  There's one level for the whole process. A change applies to that replica until it restarts, and is logged at WARN
+  with the old and new levels. An unknown level is a 400 and changes nothing.
 - **Request ids.** The request id is the client's `X-Request-Id` if it's well-formed (1–128 of
   `A-Z a-z 0-9 . _ + / = -`), and a generated one otherwise. It's echoed back in the header, and a Problem's `instance`
   is `urn:request:<id>`.

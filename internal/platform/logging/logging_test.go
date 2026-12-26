@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +34,7 @@ func lines(t *testing.T, buf *bytes.Buffer) []map[string]any {
 func TestNew(t *testing.T) {
 	t.Run("adds the request id and the active trace and span ids", func(t *testing.T) {
 		var buf bytes.Buffer
-		logger := logging.New(&buf, "info")
+		logger := logging.New(&buf, slog.LevelInfo)
 		sc := trace.NewSpanContext(trace.SpanContextConfig{
 			TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}, TraceFlags: trace.FlagsSampled,
 		})
@@ -57,7 +58,7 @@ func TestNew(t *testing.T) {
 
 	t.Run("adds nothing outside a request or a span", func(t *testing.T) {
 		var buf bytes.Buffer
-		logging.New(&buf, "info").InfoContext(context.Background(), "started")
+		logging.New(&buf, slog.LevelInfo).InfoContext(context.Background(), "started")
 		got := lines(t, &buf)
 		require.Len(t, got, 1)
 		for _, key := range []string{"request_id", "trace_id", "span_id"} {
@@ -76,7 +77,7 @@ func TestNew(t *testing.T) {
 	for _, tc := range levels {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
-			logger := logging.New(&buf, tc.level)
+			logger := logging.New(&buf, logging.NewLevel(tc.level))
 			ctx := context.Background()
 			for _, level := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
 				logger.Log(ctx, level, "message")
@@ -86,6 +87,71 @@ func TestNew(t *testing.T) {
 				logged = append(logged, line["level"].(string))
 			}
 			assert.Equal(t, tc.logged, logged)
+		})
+	}
+}
+
+func TestNewLevel(t *testing.T) {
+	t.Run("changing it changes what's logged", func(t *testing.T) {
+		var buf bytes.Buffer
+		level := logging.NewLevel("info")
+		logger := logging.New(&buf, level)
+		logger.Debug("hidden")
+		level.Set(slog.LevelDebug)
+		logger.Debug("shown")
+		got := lines(t, &buf)
+		require.Len(t, got, 1)
+		assert.Equal(t, "shown", got[0]["msg"])
+	})
+}
+
+func TestLevelHandler(t *testing.T) {
+	// serve sends method with body to a handler for level, and returns the response and what it logged.
+	serve := func(t *testing.T, level *slog.LevelVar, method, body string) (*httptest.ResponseRecorder, []map[string]any) {
+		t.Helper()
+		var buf bytes.Buffer
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, "/logging", strings.NewReader(body))
+		logging.LevelHandler(level, logging.New(&buf, level)).ServeHTTP(rec, req)
+		return rec, lines(t, &buf)
+	}
+	decode := func(t *testing.T, rec *httptest.ResponseRecorder) string {
+		t.Helper()
+		var body struct{ Level string }
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+		return body.Level
+	}
+
+	t.Run("GET answers the current level", func(t *testing.T) {
+		rec, _ := serve(t, logging.NewLevel("warn"), http.MethodGet, "")
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+		assert.Equal(t, "WARN", decode(t, rec))
+	})
+
+	t.Run("PUT changes it, in any case, and logs the change", func(t *testing.T) {
+		level := logging.NewLevel("info")
+		rec, logged := serve(t, level, http.MethodPut, `{"level":"debug"}`)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, "DEBUG", decode(t, rec))
+		assert.Equal(t, slog.LevelDebug, level.Level())
+		require.Len(t, logged, 1)
+		assert.Equal(t, "WARN", logged[0]["level"])
+		assert.Equal(t, "log level changed", logged[0]["msg"])
+		assert.Equal(t, "INFO", logged[0]["from"])
+		assert.Equal(t, "DEBUG", logged[0]["to"])
+	})
+
+	for name, body := range map[string]string{
+		"an unknown level":       `{"level":"verbose"}`,
+		"a body that isn't JSON": `debug`,
+	} {
+		t.Run(name+" is a 400 and changes nothing", func(t *testing.T) {
+			level := logging.NewLevel("info")
+			rec, logged := serve(t, level, http.MethodPut, body)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Equal(t, slog.LevelInfo, level.Level())
+			assert.Empty(t, logged)
 		})
 	}
 }

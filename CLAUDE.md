@@ -146,9 +146,10 @@ Errors are returned values, never panics. Lower layers return `(T, error)`; feat
    body), then `idempotency.FingerprintRequests` (for a request with an `Idempotency-Key`), then the generated strict
    handler
 
-The authn routes are mounted outside `/api/v1`. `/health/live`, `/health/ready` and `/metrics` are on a separate server
-on `SERVER_MANAGEMENT_PORT` (9090; `newManagementRouter`, `App.ManagementHandler`), with none of the API's middleware;
-the API port answers 404 on them. `Run` starts both servers and closes the management one last.
+The authn routes are mounted outside `/api/v1`. `/health/live`, `/health/ready`, `/metrics` and `/logging` (the log
+level: `logging.NewLevel`'s `*slog.LevelVar`, passed to `app.New`, served by `logging.LevelHandler`) are on a separate
+server on `SERVER_MANAGEMENT_PORT` (9090; `newManagementRouter`, `App.ManagementHandler`), with none of the API's
+middleware; the API port answers 404 on them. `Run` starts both servers and closes the management one last.
 
 ### Authorization (OpenFGA / ReBAC)
 
