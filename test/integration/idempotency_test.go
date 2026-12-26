@@ -191,8 +191,8 @@ func TestIdempotencyWaitsForTheTransactionHoldingTheKey(t *testing.T) {
 			return idempotency.Run(t.Context(), keys, tx, req, func() (string, error) {
 				time.Sleep(hold)
 				return value, nil
-			})
-		})
+			}, plain[idempotency.Error])
+		}, plain[error])
 	}
 
 	var first idempotency.Outcome[string]

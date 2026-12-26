@@ -15,7 +15,8 @@ import (
 
 // Service owns todo-list business logic and authorization.
 //
-// Every method fails with an Error, converted where the failure arises (fromCheck, fromRepository, unexpected, fromTx).
+// Every method fails with an Error, converted where the failure arises (fromCheck, fromRepository, fromIdempotency,
+// unexpected).
 //
 // Authorization checks run before the transaction opens, so a pooled database connection is never
 // held across an OpenFGA round trip. Tuple writes and deletes run inside the transaction, so a failed
@@ -39,10 +40,10 @@ func (s *Service) List(ctx context.Context, userID string, pageSize int, page in
 	if err != nil {
 		return domain.Page[TodoList]{}, unexpected(err)
 	}
-	listed, err := database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[TodoList], error) {
-		return s.repo.ListByIDs(ctx, tx, ids, pageSize, page)
-	})
-	return listed, fromTx(err)
+	return database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[TodoList], Error) {
+		listed, err := s.repo.ListByIDs(ctx, tx, ids, pageSize, page)
+		return listed, unexpected(err)
+	}, unexpected)
 }
 
 // Get returns a list the user can read.
@@ -65,22 +66,18 @@ func (s *Service) Create(
 	if err := in.Validate(); err != nil {
 		return idempotency.Outcome[TodoList]{}, err
 	}
-	out, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[TodoList], error) {
-		return idempotency.Run(ctx, s.idem, tx, idem, func() (TodoList, error) {
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[TodoList], Error) {
+		return idempotency.Run(ctx, s.idem, tx, idem, func() (TodoList, Error) {
 			saved, err := s.repo.Insert(ctx, tx, in.toSave(userID))
 			if err != nil {
-				return TodoList{}, err
+				return TodoList{}, unexpected(err)
 			}
 			owner := authorization.UserRelation{
 				UserID: userID, Relation: authorization.RelationOwner, Resource: authorization.TodoList{ID: saved.ID},
 			}
-			if err := s.authz.WriteTuples(ctx, owner); err != nil {
-				return TodoList{}, err
-			}
-			return saved, nil
-		})
-	})
-	return out, fromTx(err)
+			return saved, unexpected(s.authz.WriteTuples(ctx, owner))
+		}, fromIdempotency)
+	}, unexpected)
 }
 
 // Update renames a list or changes its description. Requires can_write.
@@ -98,17 +95,17 @@ func (s *Service) Update(
 	if err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: in.ID}); err != nil {
 		return TodoList{}, fromCheck(err, notFound)
 	}
-	updated, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, error) {
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, Error) {
 		current, err := s.repo.GetForUpdate(ctx, tx, in.ID)
 		if err != nil {
 			return TodoList{}, fromRepository(err, notFound)
 		}
 		if err := precondition.Check(current.Version); err != nil {
-			return TodoList{}, err
+			return TodoList{}, &PreconditionFailedError{}
 		}
-		return s.repo.Update(ctx, tx, current.toSave().apply(in), current.Version)
-	})
-	return updated, fromTx(err)
+		updated, err := s.repo.Update(ctx, tx, current.toSave().apply(in), current.Version)
+		return updated, unexpected(err)
+	}, unexpected)
 }
 
 // Delete deletes a list and its todos (by cascade), and enqueues a job in the same transaction that deletes every
@@ -125,7 +122,7 @@ func (s *Service) Delete(
 	if err := s.authz.Check(ctx, userID, authorization.CanDelete, resource); err != nil {
 		return fromCheck(err, notFound)
 	}
-	_, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
+	_, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, Error) {
 		var version *int64
 		if precondition != nil {
 			current, err := s.repo.GetForUpdate(ctx, tx, id)
@@ -133,14 +130,15 @@ func (s *Service) Delete(
 				return struct{}{}, fromRepository(err, notFound)
 			}
 			if err := precondition.Check(current.Version); err != nil {
-				return struct{}{}, err
+				return struct{}{}, &PreconditionFailedError{}
 			}
 			version = &current.Version
 		}
 		if err := s.repo.Delete(ctx, tx, id, version); err != nil {
 			return struct{}{}, fromRepository(err, notFound)
 		}
-		return struct{}{}, jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, authorization.DeleteTuplesPayload(resource))
-	})
-	return fromTx(err)
+		payload := authorization.DeleteTuplesPayload(resource)
+		return struct{}{}, unexpected(jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, payload))
+	}, unexpected)
+	return err
 }

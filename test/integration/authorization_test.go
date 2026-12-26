@@ -43,8 +43,8 @@ func TestCheckDistinguishesNotFoundFromForbidden(t *testing.T) {
 	require.ErrorAs(t, authz.Check(ctx, viewer, authorization.CanWrite, list), &forbidden)
 	assert.Equal(t, authorization.CanWrite, forbidden.Permission)
 
-	assert.ErrorIs(t, authz.Check(ctx, stranger, authorization.CanWrite, list), authorization.ErrNotFound)
-	assert.ErrorIs(t, authz.Check(ctx, stranger, authorization.CanRead, list), authorization.ErrNotFound)
+	assert.IsType(t, &authorization.NotFoundError{}, authz.Check(ctx, stranger, authorization.CanWrite, list))
+	assert.IsType(t, &authorization.NotFoundError{}, authz.Check(ctx, stranger, authorization.CanRead, list))
 
 	todo := authorization.Todo{ID: uuid.New(), ListID: list.ID}
 	require.NoError(t, authz.WriteTuples(ctx, authorization.ResourceRelation{

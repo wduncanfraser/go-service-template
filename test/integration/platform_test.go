@@ -44,7 +44,7 @@ func TestInTxRollsBackOnError(t *testing.T) {
 		_, err := db.New(tx).InsertTodoList(ctx, db.InsertTodoListParams{ID: id, Name: "rolled back", CreatedByUserID: "u"})
 		require.NoError(t, err)
 		return struct{}{}, sentinel
-	})
+	}, plain[error])
 	require.ErrorIs(t, err, sentinel)
 
 	_, err = db.New(env.app.Pool).GetTodoList(ctx, id)
@@ -103,7 +103,7 @@ func TestLockWaitsForTheHolderToCommit(t *testing.T) {
 	go func() {
 		row, err := database.InTx(ctx, env.app.Pool, func(tx pgx.Tx) (db.TodoList, error) {
 			return db.New(tx).GetTodoListForUpdate(ctx, id)
-		})
+		}, plain[error])
 		waiter <- locked{row, err}
 	}()
 	select {
@@ -140,7 +140,7 @@ func TestLockDoesNotWaitOnATodoBeingCreated(t *testing.T) {
 		require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
 		row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
 		return row, repository.Wrap(err)
-	})
+	}, plain[error])
 	assert.NoError(t, err)
 }
 
@@ -161,7 +161,7 @@ func TestLockTimeout(t *testing.T) {
 		require.NoError(t, repository.SetLocalLockTimeout(ctx, tx, 100*time.Millisecond))
 		row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
 		return row, repository.Wrap(err)
-	})
+	}, plain[error])
 	assert.ErrorIs(t, err, repository.ErrLockTimeout)
 }
 
@@ -185,7 +185,7 @@ func TestInReadSnapshotHidesConcurrentWrites(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, after.Data, 1)
 		return [2]int64{before.TotalRows, after.TotalRows}, nil
-	})
+	}, plain[error])
 	require.NoError(t, err)
 	assert.Equal(t, [2]int64{1, 1}, totals)
 }

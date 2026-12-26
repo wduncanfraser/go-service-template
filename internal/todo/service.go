@@ -20,7 +20,8 @@ import (
 // check the parent authorization.TodoList; operations on an existing todo check the specific
 // authorization.Todo, which inherits from its list.
 //
-// Every method fails with an Error, converted where the failure arises (fromCheck, fromRepository, unexpected, fromTx).
+// Every method fails with an Error, converted where the failure arises (fromCheck, fromRepository, fromIdempotency,
+// unexpected).
 //
 // As in todolist.Service, checks run before the transaction and tuple writes run inside it.
 type Service struct {
@@ -44,32 +45,32 @@ func (s *Service) ListAll(
 	if err != nil {
 		return domain.Page[Todo]{}, unexpected(err)
 	}
-	listed, err := database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
-		return s.repo.ListByListIDs(ctx, tx, listIDs, filter, pageSize, page)
-	})
-	return listed, fromTx(err)
+	return database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], Error) {
+		listed, err := s.repo.ListByListIDs(ctx, tx, listIDs, filter, pageSize, page)
+		return listed, unexpected(err)
+	}, unexpected)
 }
 
 // ListByList returns the page of a list's todos.
 func (s *Service) ListByList(
 	ctx context.Context, userID string, listID uuid.UUID, filter Filter, pageSize int, page int64,
 ) (domain.Page[Todo], Error) {
-	err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.TodoList{ID: listID})
-	if err != nil {
-		return domain.Page[Todo]{}, fromCheck(err, &ListNotFoundError{ID: listID})
+	denied := s.authz.Check(ctx, userID, authorization.CanRead, authorization.TodoList{ID: listID})
+	if denied != nil {
+		return domain.Page[Todo]{}, fromCheck(denied, &ListNotFoundError{ID: listID})
 	}
-	listed, err := database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], error) {
-		return s.repo.ListByListID(ctx, tx, listID, filter, pageSize, page)
-	})
-	return listed, fromTx(err)
+	return database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[Todo], Error) {
+		listed, err := s.repo.ListByListID(ctx, tx, listID, filter, pageSize, page)
+		return listed, unexpected(err)
+	}, unexpected)
 }
 
 // Get returns a todo the user can read.
 func (s *Service) Get(ctx context.Context, userID string, listID, id uuid.UUID) (Todo, Error) {
 	notFound := &NotFoundError{ID: id}
-	err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.Todo{ID: id, ListID: listID})
-	if err != nil {
-		return Todo{}, fromCheck(err, notFound)
+	denied := s.authz.Check(ctx, userID, authorization.CanRead, authorization.Todo{ID: id, ListID: listID})
+	if denied != nil {
+		return Todo{}, fromCheck(denied, notFound)
 	}
 	t, err := s.repo.Get(ctx, s.db, listID, id)
 	return t, fromRepository(err, notFound)
@@ -86,12 +87,12 @@ func (s *Service) Create(
 	if err := in.Validate(); err != nil {
 		return idempotency.Outcome[Todo]{}, err
 	}
-	err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: listID})
-	if err != nil {
-		return idempotency.Outcome[Todo]{}, fromCheck(err, &ListNotFoundError{ID: listID})
+	denied := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: listID})
+	if denied != nil {
+		return idempotency.Outcome[Todo]{}, fromCheck(denied, &ListNotFoundError{ID: listID})
 	}
-	out, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[Todo], error) {
-		return idempotency.Run(ctx, s.idem, tx, idem, func() (Todo, error) {
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[Todo], Error) {
+		return idempotency.Run(ctx, s.idem, tx, idem, func() (Todo, Error) {
 			saved, err := s.repo.Insert(ctx, tx, in.toSave(listID, userID))
 			if errors.Is(err, repository.ErrConstraintViolation) {
 				// A todo's only constraints are its generated id and its list's foreign key: the list was deleted
@@ -99,15 +100,11 @@ func (s *Service) Create(
 				return Todo{}, &ListNotFoundError{ID: listID}
 			}
 			if err != nil {
-				return Todo{}, err
+				return Todo{}, unexpected(err)
 			}
-			if err := s.authz.WriteTuples(ctx, parentLink(saved.ID, listID)); err != nil {
-				return Todo{}, err
-			}
-			return saved, nil
-		})
-	})
-	return out, fromTx(err)
+			return saved, unexpected(s.authz.WriteTuples(ctx, parentLink(saved.ID, listID)))
+		}, fromIdempotency)
+	}, unexpected)
 }
 
 // Update renames a todo and sets its completion. Requires can_write.
@@ -122,21 +119,21 @@ func (s *Service) Update(
 		return Todo{}, err
 	}
 	notFound := &NotFoundError{ID: in.ID}
-	err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.Todo{ID: in.ID, ListID: listID})
-	if err != nil {
-		return Todo{}, fromCheck(err, notFound)
+	denied := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.Todo{ID: in.ID, ListID: listID})
+	if denied != nil {
+		return Todo{}, fromCheck(denied, notFound)
 	}
-	updated, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (Todo, error) {
+	return database.InTx(ctx, s.db, func(tx pgx.Tx) (Todo, Error) {
 		current, err := s.repo.GetForUpdate(ctx, tx, listID, in.ID)
 		if err != nil {
 			return Todo{}, fromRepository(err, notFound)
 		}
 		if err := precondition.Check(current.Version); err != nil {
-			return Todo{}, err
+			return Todo{}, &PreconditionFailedError{}
 		}
-		return s.repo.Update(ctx, tx, current.toSave().apply(in, s.now().UTC()), current.Version)
-	})
-	return updated, fromTx(err)
+		updated, err := s.repo.Update(ctx, tx, current.toSave().apply(in, s.now().UTC()), current.Version)
+		return updated, unexpected(err)
+	}, unexpected)
 }
 
 // Delete deletes a todo, and enqueues a job in the same transaction that deletes its tuples after commit.
@@ -148,11 +145,11 @@ func (s *Service) Delete(
 	ctx context.Context, userID string, listID, id uuid.UUID, precondition *domain.VersionPrecondition,
 ) Error {
 	notFound := &NotFoundError{ID: id}
-	err := s.authz.Check(ctx, userID, authorization.CanDelete, authorization.Todo{ID: id, ListID: listID})
-	if err != nil {
-		return fromCheck(err, notFound)
+	denied := s.authz.Check(ctx, userID, authorization.CanDelete, authorization.Todo{ID: id, ListID: listID})
+	if denied != nil {
+		return fromCheck(denied, notFound)
 	}
-	_, err = database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
+	_, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, Error) {
 		var version *int64
 		if precondition != nil {
 			current, err := s.repo.GetForUpdate(ctx, tx, listID, id)
@@ -160,17 +157,17 @@ func (s *Service) Delete(
 				return struct{}{}, fromRepository(err, notFound)
 			}
 			if err := precondition.Check(current.Version); err != nil {
-				return struct{}{}, err
+				return struct{}{}, &PreconditionFailedError{}
 			}
 			version = &current.Version
 		}
 		if err := s.repo.Delete(ctx, tx, listID, id, version); err != nil {
 			return struct{}{}, fromRepository(err, notFound)
 		}
-		resource := authorization.Todo{ID: id, ListID: listID}
-		return struct{}{}, jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, authorization.DeleteTuplesPayload(resource))
-	})
-	return fromTx(err)
+		payload := authorization.DeleteTuplesPayload(authorization.Todo{ID: id, ListID: listID})
+		return struct{}{}, unexpected(jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, payload))
+	}, unexpected)
+	return err
 }
 
 func parentLink(todoID, listID uuid.UUID) authorization.ResourceRelation {
