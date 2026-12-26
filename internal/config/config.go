@@ -31,6 +31,9 @@ type Config struct {
 // Server configures the HTTP listener and its lifecycle.
 type Server struct {
 	Port int `env:"PORT" envDefault:"8080"`
+	// ManagementPort serves /health/live, /health/ready and /metrics, apart from the API, so exposing the API
+	// port never exposes them. Probes and Prometheus target it; don't route it through an ingress.
+	ManagementPort int `env:"MANAGEMENT_PORT" envDefault:"9090"`
 	// ShutdownTimeout bounds graceful shutdown: in-flight requests get this long to finish.
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
 	// MaxBodyBytes caps an API request body; a larger one is a 413. Todo payloads are small.

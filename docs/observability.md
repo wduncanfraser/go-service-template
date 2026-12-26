@@ -56,10 +56,12 @@ Metrics are OpenTelemetry instruments plus the Go runtime and process collectors
 `/metrics`. They include `http_server_request_duration_seconds`, `pgxpool_*` and the Redis pool's metrics, and the [job
 metrics](background-jobs.md#monitoring).
 
-`/metrics` is served on the API's port, without authentication: keep it off the public ingress
-([Deployment](deployment.md#metrics)).
+`/metrics` is served on the management port (`SERVER_MANAGEMENT_PORT`, 9090), without authentication, and never on the
+API's port ([Deployment](deployment.md#ports)). Probes and scrapes aren't traced or counted as HTTP requests.
 
 ## Health
+
+Both endpoints are on the management port, like `/metrics`.
 
 - **`/health/live`** checks no dependency: it answers 200 while the process serves HTTP. A dependency outage never gets
   the service restarted.

@@ -250,30 +250,48 @@ func TestRequestTracing(t *testing.T) {
 	assert.True(t, sawRedis, "redis span in request trace")
 }
 
-func TestHealthAndMetrics(t *testing.T) {
-	for path, want := range map[string]int{
-		"/health/live":  http.StatusOK,
-		"/health/ready": http.StatusOK,
-		"/health":       http.StatusNotFound, // probes use /health/live and /health/ready
-	} {
-		resp, err := http.Get(env.server.URL + path)
-		require.NoError(t, err)
-		_ = resp.Body.Close()
-		assert.Equal(t, want, resp.StatusCode, path)
-	}
-
-	// Make one API call so HTTP server metrics exist.
-	newClient(t, defaultTestUser).do(http.MethodGet, "/todos", nil, nil)
-
-	resp, err := http.Get(env.server.URL + "/metrics")
+// status GETs url and returns the response's status.
+func status(t *testing.T, url string) int {
+	t.Helper()
+	resp, err := http.Get(url)
 	require.NoError(t, err)
-	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	for _, metric := range []string{"http_server_request_duration_seconds", "pgxpool_total_connections", "db_client_operation_duration_seconds", "go_goroutines"} {
-		assert.Contains(t, string(body), metric)
-	}
+	return resp.StatusCode
+}
+
+func TestManagementPort(t *testing.T) {
+	t.Run("serves the health probes", func(t *testing.T) {
+		assert.Equal(t, http.StatusOK, status(t, env.management.URL+"/health/live"))
+		assert.Equal(t, http.StatusOK, status(t, env.management.URL+"/health/ready"))
+		assert.Equal(t, http.StatusNotFound, status(t, env.management.URL+"/health"),
+			"probes use /health/live and /health/ready")
+	})
+
+	t.Run("serves the metrics, including the API's", func(t *testing.T) {
+		// Make one API call so HTTP server metrics exist.
+		newClient(t, defaultTestUser).do(http.MethodGet, "/todos", nil, nil)
+
+		resp, err := http.Get(env.management.URL + "/metrics")
+		require.NoError(t, err)
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		for _, metric := range []string{"http_server_request_duration_seconds", "pgxpool_total_connections", "db_client_operation_duration_seconds", "go_goroutines"} {
+			assert.Contains(t, string(body), metric)
+		}
+	})
+
+	t.Run("serves nothing else", func(t *testing.T) {
+		assert.Equal(t, http.StatusNotFound, status(t, env.management.URL+app.APIBasePath+"/todo-lists"))
+		assert.Equal(t, http.StatusNotFound, status(t, env.management.URL+"/login"))
+	})
+
+	t.Run("the API port doesn't serve the probes or metrics", func(t *testing.T) {
+		for _, path := range []string{"/health/live", "/health/ready", "/metrics"} {
+			assert.Equal(t, http.StatusNotFound, status(t, env.server.URL+path), path)
+		}
+	})
 }
 
 func TestStartsWhileDependenciesAreDown(t *testing.T) {
@@ -290,12 +308,12 @@ func TestStartsWhileDependenciesAreDown(t *testing.T) {
 
 	server := httptest.NewServer(a.Handler)
 	t.Cleanup(server.Close)
-	resp, err := http.Get(server.URL + "/health/live")
-	require.NoError(t, err)
-	_ = resp.Body.Close()
-	assert.Equal(t, http.StatusOK, resp.StatusCode, "live: an outage doesn't get the service restarted")
+	management := httptest.NewServer(a.ManagementHandler)
+	t.Cleanup(management.Close)
+	assert.Equal(t, http.StatusOK, status(t, management.URL+"/health/live"),
+		"live: an outage doesn't get the service restarted")
 
-	resp, err = http.Get(server.URL + "/health/ready")
+	resp, err := http.Get(management.URL + "/health/ready")
 	require.NoError(t, err)
 	var report struct {
 		Details map[string]struct {
@@ -346,13 +364,21 @@ func TestCORS(t *testing.T) {
 		assert.Empty(t, preflight("https://localhost:5173").Header.Get("Access-Control-Allow-Origin"))
 	})
 
-	t.Run("an allowed origin can read the ETag and request id", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodGet, env.server.URL+"/health/live", nil)
+	// listsFrom GETs the todo lists as a signed-in user, from origin.
+	listsFrom := func(t *testing.T, origin string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, env.server.URL+app.APIBasePath+"/todo-lists", nil)
 		require.NoError(t, err)
-		req.Header.Set("Origin", "http://localhost:5173")
+		req.Header.Set("Cookie", newClient(t, defaultTestUser).cookie)
+		req.Header.Set("Origin", origin)
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
+		return resp
+	}
+
+	t.Run("an allowed origin can read the ETag and request id", func(t *testing.T) {
+		resp := listsFrom(t, "http://localhost:5173")
 		assert.Equal(t, "http://localhost:5173", resp.Header.Get("Access-Control-Allow-Origin"))
 		assert.Equal(t, "Etag, X-Request-Id", resp.Header.Get("Access-Control-Expose-Headers"))
 	})
@@ -362,12 +388,7 @@ func TestCORS(t *testing.T) {
 		assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 		assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 
-		req, err := http.NewRequest(http.MethodGet, env.server.URL+"/health/live", nil)
-		require.NoError(t, err)
-		req.Header.Set("Origin", "https://evil.example")
-		resp, err = http.DefaultClient.Do(req)
-		require.NoError(t, err)
-		_ = resp.Body.Close()
+		resp = listsFrom(t, "https://evil.example")
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
 		assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 	})

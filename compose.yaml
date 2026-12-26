@@ -18,6 +18,7 @@ services:
       # send traces to an OTLP backend, set OTEL_TRACES_EXPORTER=otlp and OTEL_EXPORTER_OTLP_ENDPOINT.
     ports:
     - "8080:8080"
+    - "9090:9090"
     networks:
     - todo
     depends_on:
