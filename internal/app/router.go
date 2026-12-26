@@ -61,7 +61,17 @@ type routerDeps struct {
 	api           apiServer
 }
 
-// newRouter assembles every route and the middleware around them.
+// newManagementRouter serves the health probes and metrics on the management port. It has none of the API's
+// middleware: probes and scrapes aren't traced, logged or counted as requests.
+func newManagementRouter(d routerDeps) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /health/live", health.LiveHandler())
+	mux.Handle("GET /health/ready", health.ReadyHandler(d.pool, d.redis, d.openfga))
+	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
+	return mux
+}
+
+// newRouter assembles the API's routes (the API, sign-in and logout) and the middleware around them.
 //
 // Request flow: otelhttp (server span) -> request id -> access log -> panic recovery -> CORS -> mux.
 // Under /api/v1: session check (401 without one) -> body limit (413) -> OpenAPI request validation ->
@@ -94,9 +104,6 @@ func newRouter(d routerDeps) (http.Handler, error) {
 		d.authenticator.RequireSession(limitBody(validator(
 			idempotency.FingerprintRequests(otelhttp.RouteMiddleware(apiMux))))))
 	d.authenticator.RegisterRoutes(mux)
-	mux.Handle("GET /health/live", health.LiveHandler())
-	mux.Handle("GET /health/ready", health.ReadyHandler(d.pool, d.redis, d.openfga))
-	mux.Handle("GET /metrics", d.telemetry.MetricsHandler())
 
 	h := otelhttp.RouteMiddleware(mux)
 	h = corsMiddleware(d.cfg.Cors).Handler(h)

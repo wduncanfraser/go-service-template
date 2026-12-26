@@ -35,13 +35,16 @@ const (
 
 // App is the assembled service.
 type App struct {
-	Handler   http.Handler
-	Pool      *pgxpool.Pool
-	Redis     *redis.Client
-	Jobs      *jobs.Worker
-	Telemetry *telemetry.Telemetry
-	logger    *slog.Logger
-	cfg       config.Config
+	// Handler serves the API, sign-in and logout on the server port.
+	Handler http.Handler
+	// ManagementHandler serves /health/live, /health/ready and /metrics on the management port.
+	ManagementHandler http.Handler
+	Pool              *pgxpool.Pool
+	Redis             *redis.Client
+	Jobs              *jobs.Worker
+	Telemetry         *telemetry.Telemetry
+	logger            *slog.Logger
+	cfg               config.Config
 }
 
 // Option changes how New builds the service.
@@ -113,7 +116,7 @@ func New(
 	todoSvc := todo.NewService(pool, todo.NewRepository(), authz, idem)
 	todoListSvc := todolist.NewService(pool, todolist.NewRepository(), authz, idem)
 
-	handler, err := newRouter(routerDeps{
+	deps := routerDeps{
 		cfg:           cfg,
 		logger:        logger,
 		telemetry:     tel,
@@ -125,33 +128,31 @@ func New(
 			todoListHandler: todolist.NewHandler(todoListSvc),
 			todoHandler:     todo.NewHandler(todoSvc),
 		},
-	})
+	}
+	handler, err := newRouter(deps)
 	if err != nil {
 		pool.Close()
 		_ = rdb.Close()
 		return nil, err
 	}
 
-	return &App{Handler: handler, Pool: pool, Redis: rdb, Jobs: worker, Telemetry: tel, logger: logger, cfg: cfg}, nil
+	return &App{
+		Handler: handler, ManagementHandler: newManagementRouter(deps),
+		Pool: pool, Redis: rdb, Jobs: worker, Telemetry: tel, logger: logger, cfg: cfg,
+	}, nil
 }
 
 // Run serves HTTP and runs the job workers until ctx is cancelled, then shuts down gracefully: in-flight
 // requests and running jobs get Server.ShutdownTimeout to finish. Jobs still running then are cancelled, and
-// another worker reclaims each once its lease passes.
+// another worker reclaims each once its lease passes. The management server closes last, so the probes keep
+// answering while the API drains; a failure of either server ends Run.
 func (a *App) Run(ctx context.Context) error {
-	srv := &http.Server{
-		Addr:              net.JoinHostPort("", strconv.Itoa(a.cfg.Server.Port)),
-		Handler:           a.Handler,
-		ReadHeaderTimeout: readHeaderTimeout,
-		IdleTimeout:       idleTimeout,
-		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		a.logger.InfoContext(ctx, "listening", slog.String("addr", srv.Addr))
-		errCh <- srv.ListenAndServe()
-	}()
+	srv := a.newServer(ctx, a.cfg.Server.Port, a.Handler)
+	mgmt := a.newServer(ctx, a.cfg.Server.ManagementPort, a.ManagementHandler)
+	errCh := a.serve(ctx, srv)
+	mgmtErrCh := a.serve(ctx, mgmt)
+	// Closed last, on every return. Probes and scrapes are short: closing ends any still in flight.
+	defer func() { _ = mgmt.Close() }()
 
 	workersCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
@@ -166,6 +167,9 @@ func (a *App) Run(ctx context.Context) error {
 	select {
 	case err := <-errCh:
 		return fmt.Errorf("http server: %w", err)
+	case err := <-mgmtErrCh:
+		_ = srv.Close()
+		return fmt.Errorf("management server: %w", err)
 	case <-ctx.Done():
 	}
 
@@ -186,6 +190,27 @@ func (a *App) Run(ctx context.Context) error {
 			"their leases pass")
 	}
 	return err
+}
+
+// newServer is an HTTP server for handler on port, with the service's header and idle timeouts.
+func (a *App) newServer(ctx context.Context, port int, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              net.JoinHostPort("", strconv.Itoa(port)),
+		Handler:           handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+	}
+}
+
+// serve runs srv in the background, and returns the channel its ListenAndServe error arrives on.
+func (a *App) serve(ctx context.Context, srv *http.Server) <-chan error {
+	errCh := make(chan error, 1)
+	go func() {
+		a.logger.InfoContext(ctx, "listening", slog.String("addr", srv.Addr))
+		errCh <- srv.ListenAndServe()
+	}()
+	return errCh
 }
 
 // poolCloseWait is the longest Close waits for borrowed database connections to come back.

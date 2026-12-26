@@ -79,11 +79,13 @@ const (
 
 // env is the shared infrastructure, started once for the package in TestMain.
 var env struct {
-	cfg        config.Config
-	fga        *fgaclient.OpenFgaClient
-	discord    *httptest.Server
-	app        *app.App
-	server     *httptest.Server
+	cfg     config.Config
+	fga     *fgaclient.OpenFgaClient
+	discord *httptest.Server
+	app     *app.App
+	server  *httptest.Server
+	// management serves the app's ManagementHandler: health probes and metrics.
+	management *httptest.Server
 	terminates []func()
 }
 
@@ -119,7 +121,8 @@ func run(m *testing.M) (int, error) {
 	}
 	env.app = a
 	env.server = httptest.NewServer(a.Handler)
-	env.terminates = append(env.terminates, env.server.Close, func() { _ = a.Close(ctx) })
+	env.management = httptest.NewServer(a.ManagementHandler)
+	env.terminates = append(env.terminates, env.server.Close, env.management.Close, func() { _ = a.Close(ctx) })
 
 	return m.Run(), nil
 }
