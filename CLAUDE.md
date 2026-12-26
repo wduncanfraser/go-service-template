@@ -62,7 +62,8 @@ constructed in `internal/app/app.go`.
 - **`handler.go`**: implements that feature's operations of `genapi.StrictServerInterface`.
   - It maps contract types to domain types.
   - Path ids are parsed with `api.ParseID`; anything but a hyphenated UUID returns 404.
-  - It returns `mapError(err)`, which converts service errors into `*api.Error`.
+  - It returns `mapError(err)`, which converts the service's `Error` into an `*api.Error` with a type switch that
+    lists every case.
   - Single-resource reads, updates and creates set the generated `ETag` response header with `api.ETag(version)`; a
     stored idempotent response sets it from its body's `version` (`api.StoredResponse`).
   - Handlers are composed into one server by embedding in `internal/app/router.go` (`apiServer`). Add new feature
@@ -77,11 +78,12 @@ constructed in `internal/app/app.go`.
   - Tuple writes (`authz.WriteTuples`) go **inside** the transaction, so a failure rolls back the DB change. Deletes
     go the other way: enqueue an `authorization.DeleteTuplesKind` job (`jobs.Enqueue(ctx, tx, ...)`) in the
     transaction, and it deletes the tuples after commit.
-  - Updates do `Get(..., forUpdate=true)` after `repository.SetLocalLockTimeout`, then
+  - Updates do `GetForUpdate(ctx, tx, ...)` (it takes a `pgx.Tx`, and sets `repository.SetLocalLockTimeout`), then
     `precondition.Check(current.Version)` (a `*domain.VersionPrecondition` the handler parsed from `If-Match` with
     `api.ParseIfMatch`; nil is none), then apply the change through the domain (business rules stay in the domain, not
     in SQL), then the repository's version-guarded `Update`. An unmet precondition is `domain.ErrPreconditionFailed`,
-    which `mapError` turns into a 412 (`api.PreconditionFailed`). A delete with `If-Match` reads under lock and checks
+    which the service returns as its `*PreconditionFailedError` and `mapError` turns into a 412
+    (`api.PreconditionFailed`). A delete with `If-Match` reads under lock and checks
     the same way, then deletes `AtVersion`.
   - Paged listings (count + page) run in `database.InReadSnapshot`, not `InTx`: under READ COMMITTED each
     statement gets its own snapshot.
@@ -101,15 +103,27 @@ constructed in `internal/app/app.go`.
 
 ### Errors
 
-Errors follow idiomatic `(T, error)`; nothing panics for control flow.
+Errors are returned values, never panics. Lower layers return `(T, error)`; feature services return their sealed
+`Error`.
 
 - **Repository** returns sentinels: `repository.ErrNotFound`, `ErrConstraintViolation`, `ErrLockTimeout`.
 - **Authorization** returns:
   - `authorization.ErrNotFound`, meaning no access at all (→ 404);
   - `*authorization.ForbiddenError`, meaning the user can read but lacks the permission (→ 403);
   - `ErrCheckFailed` / `ErrWriteFailed`, which are infrastructure failures and become 500s.
-- **Features** define `*NotFoundError` types. Validation failures are `validation.Errors` (→ 422); each rule's
+- **Features** each define a sealed `Error` interface (`errors.go`, `//sumtype:decl`, closed by an unexported
+  method): `*NotFoundError` (todo also `*ListNotFoundError`), `*ForbiddenError`, `*ValidationError`,
+  `*IdempotencyKeyReusedError`, `*PreconditionFailedError` and `*UnexpectedError` (→ 500). Service methods return
+  `(T, Error)`, not `(T, error)`, so the compiler rejects a failure left unconverted. They convert each failure where
+  it arises: `fromCheck` (authorization), `fromRepository` (where a missing row is the caller's not found),
+  `unexpected` (where any failure is a 500) and `fromTx` (what a transaction returns, where a missing row is also
+  unexpected); the feature's `Validate` returns its `*ValidationError` as an `Error`. The handler's `mapError` is a
+  type switch over it; golangci-lint's `gochecksumtype` fails if a case is missing, even with a `default` (as
+  `exhaustive` does for enum switches). Each wrapper unwraps to its cause, so the logs and the client-went-away check
+  still see it.
+- **Validation** failures are `validation.Errors`, wrapped in the feature's `*ValidationError` (→ 422); each rule's
   `Failure` carries a `validation.Code`, the error item's `code`.
+- **Mechanisms** (jobs, idempotency) return opaque errors (`repository.Opaque`), apart from `idempotency.ErrKeyReused`.
 - **`api.ErrorWriter`** renders RFC 9457 Problem Details for handler errors, spec-validation failures (400) and
   panics. Anything that isn't an `*api.Error` becomes a generic 500, and its cause is logged, never returned.
 - Use `errors.Is` / `errors.As`. golangci-lint's `errorlint` enforces this.
@@ -136,9 +150,9 @@ via `parent_list`.
 
 - `internal/core/authorization`:
   - `Service` interface, implemented by `OpenFGAService`;
-  - sealed `Resource` (`TodoList`, `Todo`) and `ResourceType`;
+  - sealed `Resource` (`TodoList`, `Todo`; `//sumtype:decl`) and `ResourceType`;
   - `Permission` (`CommonPermission`: `CanRead`/`CanWrite`/`CanDelete`);
-  - `Tuple` (`UserRelation`, `ResourceRelation`).
+  - sealed `Tuple` (`UserRelation`, `ResourceRelation`; `//sumtype:decl`).
 - `DeleteAllTuplesFor` deletes the links pointing at the resource first and direct relations last. The links are
   derived from the pinned model by `childLinks` (`child_links.go`), from each relation's directly related user types,
   so a new relation in the model needs no code change; it cleans one level only. It deletes in chunks of 100 and
@@ -171,12 +185,14 @@ The two creates take an optional `Idempotency-Key` header. The handler builds a 
 s.idem, tx, req, create)` inside its `database.InTx` (`s.idem` is the `*idempotency.Keys` from
 `idempotency.NewKeys(ttl)`), so the key row (`idempotency_key`, read and written by the unexported
 `idempotencyRepository`) commits with the resource. A key reused with a different fingerprint is
-`idempotency.ErrKeyReused` → `api.IdempotencyKeyReused` (a 422 with a `header` error item). Expiry is `IDEMPOTENCY_TTL`;
-`idempotency.PurgeJobHandler` (`idempotency.purge_expired`) deletes expired rows. Semantics are in
-`docs/idempotency.md`.
+`idempotency.ErrKeyReused` → the service's `*IdempotencyKeyReusedError` → `api.IdempotencyKeyReused` (a 422 with a
+`header` error item). Expiry is `IDEMPOTENCY_TTL`; `idempotency.PurgeJobHandler` (`idempotency.purge_expired`) deletes
+expired rows. Semantics are in `docs/idempotency.md`.
 
 Both packages keep the same boundary, as should any mechanism reused across features: export only what using it takes
-plus the caller's transaction (`db.DBTX`), and keep the repository and its row types unexported.
+plus the caller's transaction (`db.DBTX`), and keep the repository and its row types unexported. Their failures are
+opaque (`repository.Opaque`): the message keeps the cause for the logs, but callers can't match the repository's
+sentinels or pgx's types through it, only context cancellation. `ErrKeyReused` is the one error a caller can match.
 
 ### Observability
 

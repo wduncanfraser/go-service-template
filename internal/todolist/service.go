@@ -2,28 +2,20 @@ package todolist
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
-	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/platform/database"
 	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
 )
 
-// NotFoundError means the list doesn't exist or the user can't see it.
-type NotFoundError struct{ ID uuid.UUID }
-
-func (e *NotFoundError) Error() string { return fmt.Sprintf("todo list %s not found", e.ID) }
-
 // Service owns todo-list business logic and authorization.
 //
-// Errors: *NotFoundError, *authorization.ForbiddenError, validation.Errors, or (wrapped) anything
-// else, which callers treat as unexpected.
+// Every method fails with an Error, converted where the failure arises (fromCheck, fromRepository, unexpected, fromTx).
 //
 // Authorization checks run before the transaction opens, so a pooled database connection is never
 // held across an OpenFGA round trip. Tuple writes and deletes run inside the transaction, so a failed
@@ -42,24 +34,25 @@ func NewService(db database.DB, repo *Repository, authz authorization.Service, i
 
 // List returns the page of lists the user can read, including lists shared with them. The
 // read-snapshot transaction gives the count and page queries one consistent snapshot.
-func (s *Service) List(ctx context.Context, userID string, pageSize int, page int64) (domain.Page[TodoList], error) {
+func (s *Service) List(ctx context.Context, userID string, pageSize int, page int64) (domain.Page[TodoList], Error) {
 	ids, err := s.authz.ListResourceIDs(ctx, userID, authorization.CanRead, authorization.TypeTodoList)
 	if err != nil {
-		return domain.Page[TodoList]{}, err
+		return domain.Page[TodoList]{}, unexpected(err)
 	}
-	return database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[TodoList], error) {
+	listed, err := database.InReadSnapshot(ctx, s.db, func(tx pgx.Tx) (domain.Page[TodoList], error) {
 		return s.repo.ListByIDs(ctx, tx, ids, pageSize, page)
 	})
+	return listed, fromTx(err)
 }
 
 // Get returns a list the user can read.
-func (s *Service) Get(ctx context.Context, userID string, id uuid.UUID) (TodoList, error) {
+func (s *Service) Get(ctx context.Context, userID string, id uuid.UUID) (TodoList, Error) {
 	notFound := &NotFoundError{ID: id}
 	if err := s.authz.Check(ctx, userID, authorization.CanRead, authorization.TodoList{ID: id}); err != nil {
-		return TodoList{}, authorization.ReplaceNotFound(err, notFound)
+		return TodoList{}, fromCheck(err, notFound)
 	}
-	list, err := s.repo.Get(ctx, s.db, id, false)
-	return list, repository.ReplaceNotFound(err, notFound)
+	list, err := s.repo.Get(ctx, s.db, id)
+	return list, fromRepository(err, notFound)
 }
 
 // Create creates a list owned by the user.
@@ -68,11 +61,11 @@ func (s *Service) Get(ctx context.Context, userID string, id uuid.UUID) (TodoLis
 // again (idempotency.Run); the key is stored in the same transaction.
 func (s *Service) Create(
 	ctx context.Context, userID string, in ForCreate, idem *idempotency.Request[TodoList],
-) (idempotency.Outcome[TodoList], error) {
+) (idempotency.Outcome[TodoList], Error) {
 	if err := in.Validate(); err != nil {
 		return idempotency.Outcome[TodoList]{}, err
 	}
-	return database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[TodoList], error) {
+	out, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (idempotency.Outcome[TodoList], error) {
 		return idempotency.Run(ctx, s.idem, tx, idem, func() (TodoList, error) {
 			saved, err := s.repo.Insert(ctx, tx, in.toSave(userID))
 			if err != nil {
@@ -87,33 +80,35 @@ func (s *Service) Create(
 			return saved, nil
 		})
 	})
+	return out, fromTx(err)
 }
 
 // Update renames a list or changes its description. Requires can_write.
 //
 // It reads the list under lock, applies the update in the domain, and writes it guarded by the version read. With a
-// precondition (the request's If-Match), the version read must meet it, or nothing is written and it's
-// domain.ErrPreconditionFailed.
+// precondition (the request's If-Match), the version read must meet it, or nothing is written and it's a
+// *PreconditionFailedError.
 func (s *Service) Update(
 	ctx context.Context, userID string, in ForUpdate, precondition *domain.VersionPrecondition,
-) (TodoList, error) {
+) (TodoList, Error) {
 	if err := in.Validate(); err != nil {
 		return TodoList{}, err
 	}
 	notFound := &NotFoundError{ID: in.ID}
 	if err := s.authz.Check(ctx, userID, authorization.CanWrite, authorization.TodoList{ID: in.ID}); err != nil {
-		return TodoList{}, authorization.ReplaceNotFound(err, notFound)
+		return TodoList{}, fromCheck(err, notFound)
 	}
-	return database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, error) {
-		current, err := s.repo.Get(ctx, tx, in.ID, true)
+	updated, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (TodoList, error) {
+		current, err := s.repo.GetForUpdate(ctx, tx, in.ID)
 		if err != nil {
-			return TodoList{}, repository.ReplaceNotFound(err, notFound)
+			return TodoList{}, fromRepository(err, notFound)
 		}
 		if err := precondition.Check(current.Version); err != nil {
 			return TodoList{}, err
 		}
 		return s.repo.Update(ctx, tx, current.toSave().apply(in), current.Version)
 	})
+	return updated, fromTx(err)
 }
 
 // Delete deletes a list and its todos (by cascade), and enqueues a job in the same transaction that deletes every
@@ -121,21 +116,21 @@ func (s *Service) Update(
 // Requires can_delete.
 //
 // With a precondition (the request's If-Match), the list is read under lock first and its version must meet it, or
-// nothing is deleted and it's domain.ErrPreconditionFailed.
+// nothing is deleted and it's a *PreconditionFailedError.
 func (s *Service) Delete(
 	ctx context.Context, userID string, id uuid.UUID, precondition *domain.VersionPrecondition,
-) error {
+) Error {
 	notFound := &NotFoundError{ID: id}
 	resource := authorization.TodoList{ID: id}
 	if err := s.authz.Check(ctx, userID, authorization.CanDelete, resource); err != nil {
-		return authorization.ReplaceNotFound(err, notFound)
+		return fromCheck(err, notFound)
 	}
 	_, err := database.InTx(ctx, s.db, func(tx pgx.Tx) (struct{}, error) {
 		var version *int64
 		if precondition != nil {
-			current, err := s.repo.Get(ctx, tx, id, true)
+			current, err := s.repo.GetForUpdate(ctx, tx, id)
 			if err != nil {
-				return struct{}{}, repository.ReplaceNotFound(err, notFound)
+				return struct{}{}, fromRepository(err, notFound)
 			}
 			if err := precondition.Check(current.Version); err != nil {
 				return struct{}{}, err
@@ -143,9 +138,9 @@ func (s *Service) Delete(
 			version = &current.Version
 		}
 		if err := s.repo.Delete(ctx, tx, id, version); err != nil {
-			return struct{}{}, repository.ReplaceNotFound(err, notFound)
+			return struct{}{}, fromRepository(err, notFound)
 		}
 		return struct{}{}, jobs.Enqueue(ctx, tx, authorization.DeleteTuplesKind, authorization.DeleteTuplesPayload(resource))
 	})
-	return err
+	return fromTx(err)
 }

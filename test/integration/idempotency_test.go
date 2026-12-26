@@ -210,7 +210,7 @@ func TestIdempotencyWaitsForTheTransactionHoldingTheKey(t *testing.T) {
 	require.NoError(t, err)
 	want := &idempotency.Response{Status: http.StatusCreated, Body: []byte(`"first"`)}
 	assert.Equal(t, idempotency.Outcome[string]{Value: "first", Response: want}, first)
-	assert.Equal(t, idempotency.Outcome[string]{Response: want, Replayed: true}, second)
+	assert.Equal(t, idempotency.Outcome[string]{Response: want}, second)
 }
 
 func TestIdempotencyExpiredKeyIsTakenOverAndPurged(t *testing.T) {

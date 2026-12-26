@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
 	"github.com/wduncanfraser/go-service-template/internal/core/repository"
@@ -48,18 +49,19 @@ func (r *Repository) ListByIDs(
 	return repository.NewPage(data, total, pageSize, page), nil
 }
 
-// Get returns a list, or repository.ErrNotFound. With forUpdate it locks the row (waiting at most
-// repository.DefaultLockTimeout), which requires q to be a transaction.
-func (r *Repository) Get(ctx context.Context, q db.DBTX, id uuid.UUID, forUpdate bool) (TodoList, error) {
-	queries := db.New(q)
-	if !forUpdate {
-		row, err := queries.GetTodoList(ctx, id)
-		return toDomain(row), repository.Wrap(err)
-	}
-	if err := repository.SetLocalLockTimeout(ctx, q, repository.DefaultLockTimeout); err != nil {
+// Get returns a list, or repository.ErrNotFound.
+func (r *Repository) Get(ctx context.Context, q db.DBTX, id uuid.UUID) (TodoList, error) {
+	row, err := db.New(q).GetTodoList(ctx, id)
+	return toDomain(row), repository.Wrap(err)
+}
+
+// GetForUpdate returns a list and locks its row until tx ends (waiting at most repository.DefaultLockTimeout), or
+// repository.ErrNotFound.
+func (r *Repository) GetForUpdate(ctx context.Context, tx pgx.Tx, id uuid.UUID) (TodoList, error) {
+	if err := repository.SetLocalLockTimeout(ctx, tx, repository.DefaultLockTimeout); err != nil {
 		return TodoList{}, err
 	}
-	row, err := queries.GetTodoListForUpdate(ctx, id)
+	row, err := db.New(tx).GetTodoListForUpdate(ctx, id)
 	return toDomain(row), repository.Wrap(err)
 }
 

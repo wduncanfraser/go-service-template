@@ -9,11 +9,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 )
 
 // Header is the header a client sends to make a create idempotent.
@@ -62,14 +63,14 @@ type Request[T any] struct {
 	Render func(T) any
 }
 
-// Outcome is the result of an idempotent create.
+// Outcome is the result of an idempotent create. Value and Response together: created, with the response stored for
+// the key. Value alone: created, by a request without a key. Response alone: replayed, because the key was used
+// before with the same request, and nothing was created.
 type Outcome[T any] struct {
-	// Value is what was created; the zero value when Replayed.
+	// Value is what was created; the zero value when replayed.
 	Value T
 	// Response is what was stored for the key: the first response, or this one. Nil for a request without a key.
 	Response *Response
-	// Replayed is true when the key was used before with the same request, and nothing was created.
-	Replayed bool
 }
 
 // Keys runs creates idempotently, with their keys in the idempotency_key table.
@@ -87,7 +88,8 @@ func NewKeys(ttl time.Duration) *Keys { return &Keys{ttl: ttl} }
 // A concurrent request with the same key waits for this transaction, then replays its response. A failed create
 // stores nothing (the caller rolls tx back), so its key can be retried.
 //
-// Returns an Outcome, or an error wrapping ErrKeyReused for a key used before with a different request.
+// Returns an Outcome, ErrKeyReused for a key used before with a different request, create's own error unchanged, or
+// an opaque error (repository.Opaque) when storing the key fails.
 func Run[T any](
 	ctx context.Context, k *Keys, tx pgx.Tx, req *Request[T], create func() (T, error),
 ) (Outcome[T], error) {
@@ -97,7 +99,7 @@ func Run[T any](
 	}
 	replay, err := k.claim(ctx, tx, req.Key)
 	if err != nil || replay != nil {
-		return Outcome[T]{Response: replay, Replayed: replay != nil}, err
+		return Outcome[T]{Response: replay}, err
 	}
 	v, err := create()
 	if err != nil {
@@ -105,11 +107,11 @@ func Run[T any](
 	}
 	body, err := json.Marshal(req.Render(v))
 	if err != nil {
-		return Outcome[T]{}, fmt.Errorf("encode response: %w", err)
+		return Outcome[T]{}, repository.Opaque("encode response", err)
 	}
 	response := Response{Status: req.Status, Body: body}
 	if err := k.repo.complete(ctx, tx, req.Key, response); err != nil {
-		return Outcome[T]{}, fmt.Errorf("store idempotency key response: %w", err)
+		return Outcome[T]{}, repository.Opaque("store idempotency key response", err)
 	}
 	return Outcome[T]{Value: v, Response: &response}, nil
 }
@@ -118,14 +120,14 @@ func Run[T any](
 func (k *Keys) claim(ctx context.Context, tx pgx.Tx, key Key) (*Response, error) {
 	owned, err := k.repo.claim(ctx, tx, key, k.ttl)
 	if err != nil {
-		return nil, fmt.Errorf("claim idempotency key: %w", err)
+		return nil, repository.Opaque("claim idempotency key", err)
 	}
 	if owned {
 		return nil, nil
 	}
 	stored, err := k.repo.get(ctx, tx, key)
 	if err != nil {
-		return nil, fmt.Errorf("read idempotency key: %w", err)
+		return nil, repository.Opaque("read idempotency key", err)
 	}
 	if stored.Fingerprint != key.Fingerprint {
 		return nil, ErrKeyReused

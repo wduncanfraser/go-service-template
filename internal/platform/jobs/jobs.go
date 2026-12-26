@@ -9,13 +9,13 @@ package jobs
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"math/rand/v2"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/wduncanfraser/go-service-template/internal/core/repository"
 	"github.com/wduncanfraser/go-service-template/internal/gen/db"
 )
 
@@ -94,10 +94,10 @@ type kindStats struct {
 func Enqueue(ctx context.Context, q db.DBTX, kind Kind, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("marshal %s payload: %w", kind.Name, err)
+		return repository.Opaque("marshal "+kind.Name+" payload", err)
 	}
 	if err := (jobRepository{}).enqueue(ctx, q, kind, data); err != nil {
-		return fmt.Errorf("enqueue %s: %w", kind.Name, err)
+		return repository.Opaque("enqueue "+kind.Name, err)
 	}
 	return nil
 }

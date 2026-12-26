@@ -7,9 +7,7 @@ import (
 
 	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/core/api"
-	"github.com/wduncanfraser/go-service-template/internal/core/authorization"
 	"github.com/wduncanfraser/go-service-template/internal/core/domain"
-	"github.com/wduncanfraser/go-service-template/internal/core/validation"
 	genapi "github.com/wduncanfraser/go-service-template/internal/gen/api"
 	"github.com/wduncanfraser/go-service-template/internal/platform/idempotency"
 )
@@ -132,23 +130,26 @@ func (h *Handler) DeleteTodoList(
 	return genapi.DeleteTodoList204Response{}, nil
 }
 
-// mapError turns service errors into Problem Details. Anything unrecognized passes through and
-// renders as a 500.
+// mapError turns a service Error into Problem Details. gochecksumtype checks that the switch covers every case. An
+// UnexpectedError, or anything that isn't an Error, passes through and renders as a 500.
 func mapError(err error) error {
-	var notFound *NotFoundError
-	var forbidden *authorization.ForbiddenError
-	var invalid validation.Errors
-	switch {
-	case errors.As(err, &notFound):
-		return api.NotFound(api.TodoListNotFoundMessage(notFound.ID.String()))
-	case errors.As(err, &forbidden):
-		return api.Forbidden(api.ForbiddenMessage(forbidden))
-	case errors.As(err, &invalid):
-		return api.ValidationFailed(invalid)
-	case errors.Is(err, idempotency.ErrKeyReused):
-		return api.IdempotencyKeyReused(err)
-	case errors.Is(err, domain.ErrPreconditionFailed):
-		return api.PreconditionFailed(err)
+	var serviceErr Error
+	if !errors.As(err, &serviceErr) {
+		return err
+	}
+	switch e := serviceErr.(type) {
+	case *NotFoundError:
+		return api.NotFound(api.TodoListNotFoundMessage(e.ID.String()))
+	case *ForbiddenError:
+		return api.Forbidden(api.ForbiddenMessage(e.Cause))
+	case *ValidationError:
+		return api.ValidationFailed(e.Errors)
+	case *IdempotencyKeyReusedError:
+		return api.IdempotencyKeyReused(e)
+	case *PreconditionFailedError:
+		return api.PreconditionFailed(e)
+	case *UnexpectedError:
+		return e
 	default:
 		return err
 	}
