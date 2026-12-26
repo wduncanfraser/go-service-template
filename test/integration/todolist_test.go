@@ -33,11 +33,16 @@ func createTodo(t *testing.T, c *client, listID, name string) genapi.TodoRespons
 	return todo
 }
 
-func TestCreateTodoList(t *testing.T) {
+// signedIn empties the tables and returns a client for the default test user: the start of most subtests.
+func signedIn(t *testing.T) *client {
+	t.Helper()
 	resetDB(t)
-	c := newClient(t, defaultTestUser)
+	return newClient(t, defaultTestUser)
+}
 
+func TestTodoListCreate(t *testing.T) {
 	t.Run("creates a todo list", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "Groceries")
 		assert.Equal(t, "Groceries", list.Name)
 		assert.Nil(t, list.Description)
@@ -47,6 +52,7 @@ func TestCreateTodoList(t *testing.T) {
 	})
 
 	t.Run("creates a todo list with description", func(t *testing.T) {
+		c := signedIn(t)
 		desc := "Weekly shop"
 		var list genapi.TodoListResponse
 		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "Shop", Description: &desc}, &list)
@@ -56,6 +62,7 @@ func TestCreateTodoList(t *testing.T) {
 	})
 
 	t.Run("returns 400 for empty name (schema minLength)", func(t *testing.T) {
+		c := signedIn(t)
 		var problem genapi.ProblemDetails
 		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: ""}, &problem)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -64,11 +71,13 @@ func TestCreateTodoList(t *testing.T) {
 	})
 
 	t.Run("returns 400 for a missing required field", func(t *testing.T) {
+		c := signedIn(t)
 		resp := c.do(http.MethodPost, "/todo-lists", map[string]any{"description": "no name"}, nil)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	})
 
 	t.Run("returns 400 for a name over the length limit", func(t *testing.T) {
+		c := signedIn(t)
 		var problem genapi.ProblemDetails
 		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: strings.Repeat("x", 256)}, &problem)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -81,6 +90,7 @@ func TestCreateTodoList(t *testing.T) {
 	})
 
 	t.Run("returns 400 for an empty description", func(t *testing.T) {
+		c := signedIn(t)
 		empty := ""
 		resp := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "x", Description: &empty}, nil)
 		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
@@ -102,45 +112,64 @@ func TestCreateTodoList(t *testing.T) {
 	})
 }
 
-func TestListTodoLists(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, "list-user-"+uuid.NewString())
+func TestTodoListListing(t *testing.T) {
+	// Each subtest lists as a user of its own, so lists other tests shared in OpenFGA never count.
+	listUser := func(t *testing.T) *client {
+		t.Helper()
+		resetDB(t)
+		return newClient(t, "list-user-"+uuid.NewString())
+	}
 
-	var empty genapi.ListTodoListsResponse
-	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists", nil, &empty).StatusCode)
-	assert.Empty(t, empty.Data)
-	assert.Equal(t, genapi.PaginationMetadata{Page: 1, PageSize: 20, TotalPages: 0, TotalRows: 0}, empty.Pagination)
+	t.Run("is empty, with pagination for no rows", func(t *testing.T) {
+		c := listUser(t)
+		var empty genapi.ListTodoListsResponse
+		require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists", nil, &empty).StatusCode)
+		assert.Empty(t, empty.Data)
+		assert.Equal(t, genapi.PaginationMetadata{Page: 1, PageSize: 20, TotalPages: 0, TotalRows: 0}, empty.Pagination)
+	})
 
-	first := createList(t, c, "First")
-	createList(t, c, "Second")
+	t.Run("lists the user's lists, oldest first", func(t *testing.T) {
+		c := listUser(t)
+		first := createList(t, c, "First")
+		createList(t, c, "Second")
 
-	var all genapi.ListTodoListsResponse
-	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists", nil, &all).StatusCode)
-	require.Len(t, all.Data, 2)
-	assert.Equal(t, first.ID, all.Data[0].ID, "oldest first")
+		var all genapi.ListTodoListsResponse
+		require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists", nil, &all).StatusCode)
+		require.Len(t, all.Data, 2)
+		assert.Equal(t, first.ID, all.Data[0].ID, "oldest first")
+	})
 
-	var paged genapi.ListTodoListsResponse
-	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists?pageSize=1", nil, &paged).StatusCode)
-	assert.Len(t, paged.Data, 1)
-	assert.Equal(t, genapi.PaginationMetadata{Page: 1, PageSize: 1, TotalPages: 2, TotalRows: 2}, paged.Pagination)
+	t.Run("pageSize limits the page and sets the pagination", func(t *testing.T) {
+		c := listUser(t)
+		createList(t, c, "First")
+		createList(t, c, "Second")
+
+		var paged genapi.ListTodoListsResponse
+		require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists?pageSize=1", nil, &paged).StatusCode)
+		assert.Len(t, paged.Data, 1)
+		assert.Equal(t, genapi.PaginationMetadata{Page: 1, PageSize: 1, TotalPages: 2, TotalRows: 2}, paged.Pagination)
+	})
 
 	t.Run("rejects out-of-range and malformed paging", func(t *testing.T) {
+		c := listUser(t)
 		for _, q := range []string{"pageSize=0", "pageSize=101", "page=0", "pageSize=abc"} {
 			assert.Equal(t, http.StatusBadRequest, c.do(http.MethodGet, "/todo-lists?"+q, nil, nil).StatusCode, q)
 		}
 	})
 }
 
-func TestGetUpdateDeleteTodoList(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	list := createList(t, c, "Original")
+func TestTodoListGet(t *testing.T) {
+	t.Run("returns the list", func(t *testing.T) {
+		c := signedIn(t)
+		list := createList(t, c, "Original")
 
-	var got genapi.TodoListResponse
-	require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists/"+list.ID, nil, &got).StatusCode)
-	assert.Equal(t, list, got)
+		var got genapi.TodoListResponse
+		require.Equal(t, http.StatusOK, c.do(http.MethodGet, "/todo-lists/"+list.ID, nil, &got).StatusCode)
+		assert.Equal(t, list, got)
+	})
 
 	t.Run("404 for unknown and malformed ids", func(t *testing.T) {
+		c := signedIn(t)
 		var problem genapi.ProblemDetails
 		resp := c.do(http.MethodGet, "/todo-lists/"+uuid.NewString(), nil, &problem)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
@@ -149,11 +178,17 @@ func TestGetUpdateDeleteTodoList(t *testing.T) {
 	})
 
 	t.Run("404 for another user's list", func(t *testing.T) {
+		list := createList(t, signedIn(t), "Original")
 		other := newClient(t, secondTestUser)
 		assert.Equal(t, http.StatusNotFound, other.do(http.MethodGet, "/todo-lists/"+list.ID, nil, nil).StatusCode)
 	})
+}
 
+func TestTodoListUpdate(t *testing.T) {
 	t.Run("updates the name and clears the description with null", func(t *testing.T) {
+		c := signedIn(t)
+		list := createList(t, c, "Original")
+
 		desc := "to be cleared"
 		var updated genapi.TodoListResponse
 		resp := c.do(http.MethodPut, "/todo-lists/"+list.ID,
@@ -168,12 +203,16 @@ func TestGetUpdateDeleteTodoList(t *testing.T) {
 		assert.False(t, cleared.UpdatedAt.Before(cleared.CreatedAt))
 	})
 
-	t.Run("update 404 for unknown list", func(t *testing.T) {
-		resp := c.do(http.MethodPut, "/todo-lists/"+uuid.NewString(), genapi.UpdateTodoListRequest{Name: "x"}, nil)
+	t.Run("404 for an unknown list", func(t *testing.T) {
+		resp := signedIn(t).do(http.MethodPut, "/todo-lists/"+uuid.NewString(), genapi.UpdateTodoListRequest{Name: "x"}, nil)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
+}
 
-	t.Run("delete cascades todos and removes every tuple", func(t *testing.T) {
+func TestTodoListDelete(t *testing.T) {
+	t.Run("cascades todos and removes every tuple", func(t *testing.T) {
+		c := signedIn(t)
+		list := createList(t, c, "Original")
 		todo := createTodo(t, c, list.ID, "child")
 		grant(t, secondTestUser, "viewer", list.ID)
 
@@ -190,24 +229,39 @@ func TestGetUpdateDeleteTodoList(t *testing.T) {
 		assert.Zero(t, jobCount(t, authorization.DeleteTuplesKind))
 		assert.Empty(t, fgaTuples(t, "todo_list:"+list.ID, "", ""))
 		assert.Empty(t, fgaTuples(t, "todo:", "todo_list:"+list.ID, "parent_list"))
+	})
+
+	t.Run("404 for a list already deleted, enqueuing nothing", func(t *testing.T) {
+		c := signedIn(t)
+		list := createList(t, c, "Original")
+		require.Equal(t, http.StatusNoContent, c.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
+		runDueJobs(t)
 
 		assert.Equal(t, http.StatusNotFound, c.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, nil).StatusCode)
 		assert.Zero(t, jobCount(t, authorization.DeleteTuplesKind), "a failed delete enqueues nothing")
 	})
 }
 
-func TestSharing(t *testing.T) {
-	resetDB(t)
-	owner := newClient(t, defaultTestUser)
-	viewerID := "viewer-" + uuid.NewString()
-	viewer := newClient(t, viewerID)
-	list := createList(t, owner, "Shared")
-	todo := createTodo(t, owner, list.ID, "Shared todo")
-	createList(t, owner, "Not shared")
+// sharedList empties the tables, then has the default user create a list with one todo and grant relation on it to
+// a new user. It returns the owner's client, the member's client, the list and the todo.
+func sharedList(
+	t *testing.T, relation string,
+) (owner, member *client, list genapi.TodoListResponse, todo genapi.TodoResponse) {
+	t.Helper()
+	owner = signedIn(t)
+	memberID := relation + "-" + uuid.NewString()
+	member = newClient(t, memberID)
+	list = createList(t, owner, "Shared")
+	todo = createTodo(t, owner, list.ID, "Shared todo")
+	grant(t, memberID, relation, list.ID)
+	return owner, member, list, todo
+}
 
-	grant(t, viewerID, "viewer", list.ID)
+func TestTodoListSharing(t *testing.T) {
+	t.Run("listings include lists shared with the user", func(t *testing.T) {
+		owner, viewer, list, todo := sharedList(t, "viewer")
+		createList(t, owner, "Not shared")
 
-	t.Run("lists include lists shared with the user", func(t *testing.T) {
 		var lists genapi.ListTodoListsResponse
 		require.Equal(t, http.StatusOK, viewer.do(http.MethodGet, "/todo-lists", nil, &lists).StatusCode)
 		require.Len(t, lists.Data, 1)
@@ -219,7 +273,8 @@ func TestSharing(t *testing.T) {
 		assert.Equal(t, todo.ID, todos.Data[0].ID)
 	})
 
-	t.Run("a viewer can read but not mutate", func(t *testing.T) {
+	t.Run("a viewer can read but not change anything", func(t *testing.T) {
+		_, viewer, list, todo := sharedList(t, "viewer")
 		todoPath := "/todo-lists/" + list.ID + "/todos/" + todo.ID
 		assert.Equal(t, http.StatusOK, viewer.do(http.MethodGet, "/todo-lists/"+list.ID, nil, nil).StatusCode)
 		assert.Equal(t, http.StatusOK, viewer.do(http.MethodGet, todoPath, nil, nil).StatusCode)
@@ -237,29 +292,23 @@ func TestSharing(t *testing.T) {
 			viewer.do(http.MethodPut, todoPath, genapi.UpdateTodoRequest{Name: "x", Completed: true}, nil).StatusCode)
 		assert.Equal(t, http.StatusForbidden, viewer.do(http.MethodDelete, todoPath, nil, nil).StatusCode)
 	})
-}
 
-func TestEditorCanWriteButNotDelete(t *testing.T) {
-	resetDB(t)
-	owner := newClient(t, defaultTestUser)
-	editorID := "editor-" + uuid.NewString()
-	editor := newClient(t, editorID)
-	list := createList(t, owner, "Shared")
-	todo := createTodo(t, owner, list.ID, "Shared todo")
-	grant(t, editorID, "editor", list.ID)
-	todoPath := "/todo-lists/" + list.ID + "/todos/" + todo.ID
+	t.Run("an editor can write but not delete", func(t *testing.T) {
+		_, editor, list, todo := sharedList(t, "editor")
+		todoPath := "/todo-lists/" + list.ID + "/todos/" + todo.ID
 
-	var renamed genapi.TodoListResponse
-	resp := editor.do(http.MethodPut, "/todo-lists/"+list.ID, genapi.UpdateTodoListRequest{Name: "Renamed"}, &renamed)
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-	assert.Equal(t, "Renamed", renamed.Name)
-	createTodo(t, editor, list.ID, "Added by the editor")
-	assert.Equal(t, http.StatusOK,
-		editor.do(http.MethodPut, todoPath, genapi.UpdateTodoRequest{Name: "Done", Completed: true}, nil).StatusCode)
+		var renamed genapi.TodoListResponse
+		resp := editor.do(http.MethodPut, "/todo-lists/"+list.ID, genapi.UpdateTodoListRequest{Name: "Renamed"}, &renamed)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "Renamed", renamed.Name)
+		createTodo(t, editor, list.ID, "Added by the editor")
+		assert.Equal(t, http.StatusOK,
+			editor.do(http.MethodPut, todoPath, genapi.UpdateTodoRequest{Name: "Done", Completed: true}, nil).StatusCode)
 
-	var problem genapi.ProblemDetails
-	resp = editor.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, &problem)
-	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-	assert.Equal(t, fmt.Sprintf("Forbidden: missing 'can_delete' on listId=%s", list.ID), problem.Detail)
-	assert.Equal(t, http.StatusForbidden, editor.do(http.MethodDelete, todoPath, nil, nil).StatusCode)
+		var problem genapi.ProblemDetails
+		resp = editor.do(http.MethodDelete, "/todo-lists/"+list.ID, nil, &problem)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+		assert.Equal(t, fmt.Sprintf("Forbidden: missing 'can_delete' on listId=%s", list.ID), problem.Detail)
+		assert.Equal(t, http.StatusForbidden, editor.do(http.MethodDelete, todoPath, nil, nil).StatusCode)
+	})
 }

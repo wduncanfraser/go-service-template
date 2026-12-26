@@ -52,10 +52,8 @@ func assertPreconditionFailed(t *testing.T, resp *http.Response, problem genapi.
 }
 
 func TestConditionalTodoListRequests(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-
 	t.Run("a create, a read and each update carry the version and its ETag", func(t *testing.T) {
+		c := signedIn(t)
 		var list genapi.TodoListResponse
 		created := c.do(http.MethodPost, "/todo-lists", genapi.CreateTodoListRequest{Name: "Original"}, &list)
 		require.Equal(t, http.StatusCreated, created.StatusCode)
@@ -74,8 +72,15 @@ func TestConditionalTodoListRequests(t *testing.T) {
 		assert.Equal(t, `"2"`, read.Header.Get("ETag"))
 	})
 
-	for _, header := range []string{`"1"`, "*", `"7", "1"`} {
-		t.Run("an update with If-Match "+header+" matching the current version applies", func(t *testing.T) {
+	matching := []struct{ name, header string }{
+		{"the current tag", `"1"`},
+		{"*", "*"},
+		{"a list including the current tag", `"7", "1"`},
+	}
+	for _, tc := range matching {
+		header := tc.header
+		t.Run("an update with If-Match of "+tc.name+" applies", func(t *testing.T) {
+			c := signedIn(t)
 			list := createList(t, c, "Original")
 			var updated genapi.TodoListResponse
 			resp := updateList(c, list.ID, "Renamed", ifMatch(header), &updated)
@@ -84,8 +89,14 @@ func TestConditionalTodoListRequests(t *testing.T) {
 		})
 	}
 
-	for _, header := range []string{`"2"`, `W/"1"`} {
-		t.Run("an update with If-Match "+header+" is a 412 and changes nothing", func(t *testing.T) {
+	notMatching := []struct{ name, header string }{
+		{"another tag", `"2"`},
+		{"a weak tag", `W/"1"`},
+	}
+	for _, tc := range notMatching {
+		header := tc.header
+		t.Run("an update with If-Match of "+tc.name+" is a 412 and changes nothing", func(t *testing.T) {
+			c := signedIn(t)
 			list := createList(t, c, "Original")
 			var problem genapi.ProblemDetails
 			assertPreconditionFailed(t, updateList(c, list.ID, "Renamed", ifMatch(header), &problem), problem)
@@ -97,6 +108,7 @@ func TestConditionalTodoListRequests(t *testing.T) {
 	}
 
 	t.Run("an update with a stale ETag is a 412", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "Original")
 		require.Equal(t, http.StatusOK, updateList(c, list.ID, "First", ifMatch(`"1"`), nil).StatusCode)
 
@@ -107,6 +119,7 @@ func TestConditionalTodoListRequests(t *testing.T) {
 	})
 
 	t.Run("a malformed If-Match is a 400 naming the header", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "Original")
 		var problem genapi.ProblemDetails
 		resp := updateList(c, list.ID, "Renamed", ifMatch("1"), &problem)
@@ -118,6 +131,7 @@ func TestConditionalTodoListRequests(t *testing.T) {
 	})
 
 	t.Run("of two concurrent updates with the same ETag, one applies and the other is a 412", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "Original")
 		statuses := make([]int, 2)
 		var wg sync.WaitGroup
@@ -132,7 +146,7 @@ func TestConditionalTodoListRequests(t *testing.T) {
 	})
 
 	t.Run("a delete with a stale ETag is a 412 and keeps the list; with the current one it deletes", func(t *testing.T) {
-		resetDB(t)
+		c := signedIn(t)
 		list := createList(t, c, "Original")
 		require.Equal(t, http.StatusOK, updateList(c, list.ID, "Renamed", nil, nil).StatusCode)
 
@@ -150,11 +164,13 @@ func TestConditionalTodoListRequests(t *testing.T) {
 	})
 
 	t.Run("a delete with If-Match of a missing list is a 404", func(t *testing.T) {
+		c := signedIn(t)
 		resp := c.doWith(http.MethodDelete, "/todo-lists/"+uuid.NewString(), ifMatch("*"), nil, nil)
 		assert.Equal(t, http.StatusNotFound, resp.StatusCode)
 	})
 
 	t.Run("a caller who can't write gets a 403 or 404, not a 412, whatever the If-Match", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "Original")
 		other := newClient(t, secondTestUser)
 		assert.Equal(t, http.StatusNotFound, updateList(other, list.ID, "Renamed", ifMatch(`"9"`), nil).StatusCode)
@@ -166,6 +182,7 @@ func TestConditionalTodoListRequests(t *testing.T) {
 	})
 
 	t.Run("an idempotent replay of a create carries the ETag of the stored body", func(t *testing.T) {
+		c := signedIn(t)
 		key := http.Header{idempotency.Header: {"key-1"}}
 		var list genapi.TodoListResponse
 		first := c.doWith(http.MethodPost, "/todo-lists", key, genapi.CreateTodoListRequest{Name: "Original"}, &list)
@@ -180,10 +197,8 @@ func TestConditionalTodoListRequests(t *testing.T) {
 }
 
 func TestConditionalTodoRequests(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-
 	t.Run("a create, a read and each update carry the version and its ETag; the list's is unchanged", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "List")
 		var todo genapi.TodoResponse
 		created := c.do(http.MethodPost, "/todo-lists/"+list.ID+"/todos", genapi.CreateTodoRequest{Name: "Todo"}, &todo)
@@ -204,6 +219,7 @@ func TestConditionalTodoRequests(t *testing.T) {
 	})
 
 	t.Run("an update keeps an existing completion time, a domain rule", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "List")
 		todo := createTodo(t, c, list.ID, "Todo")
 		var completed genapi.TodoResponse
@@ -219,6 +235,7 @@ func TestConditionalTodoRequests(t *testing.T) {
 	})
 
 	t.Run("an update with a stale ETag is a 412 and changes nothing", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "List")
 		todo := createTodo(t, c, list.ID, "Todo")
 		require.Equal(t, http.StatusOK, updateTodo(c, list.ID, todo.ID, true, nil, nil).StatusCode)
@@ -233,6 +250,7 @@ func TestConditionalTodoRequests(t *testing.T) {
 	})
 
 	t.Run("a delete with a stale ETag is a 412 and keeps the todo; with the current one it deletes", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "List")
 		todo := createTodo(t, c, list.ID, "Todo")
 		require.Equal(t, http.StatusOK, updateTodo(c, list.ID, todo.ID, true, nil, nil).StatusCode)
@@ -247,6 +265,7 @@ func TestConditionalTodoRequests(t *testing.T) {
 	})
 
 	t.Run("an idempotent replay of a create carries the ETag of the stored body", func(t *testing.T) {
+		c := signedIn(t)
 		list := createList(t, c, "List")
 		key := http.Header{idempotency.Header: {"key-1"}}
 		body := genapi.CreateTodoRequest{Name: "Todo"}
@@ -260,17 +279,23 @@ func TestConditionalTodoRequests(t *testing.T) {
 }
 
 func TestTodoListWrites(t *testing.T) {
-	resetDB(t)
 	queries := db.New(env.app.Pool)
-	insert := db.InsertTodoListParams{ID: uuid.New(), Name: "First", CreatedByUserID: "a"}
-
-	t.Run("insert never overwrites: an existing id is a constraint violation", func(t *testing.T) {
+	// inserted empties the tables and inserts a list at version 1.
+	inserted := func(t *testing.T) db.InsertTodoListParams {
+		t.Helper()
+		resetDB(t)
+		insert := db.InsertTodoListParams{ID: uuid.New(), Name: "First", CreatedByUserID: "a"}
 		_, err := queries.InsertTodoList(t.Context(), insert)
 		require.NoError(t, err)
+		return insert
+	}
+
+	t.Run("insert never overwrites: an existing id is a constraint violation", func(t *testing.T) {
+		insert := inserted(t)
 
 		again := insert
 		again.Name, again.CreatedByUserID = "Second", "b"
-		_, err = queries.InsertTodoList(t.Context(), again)
+		_, err := queries.InsertTodoList(t.Context(), again)
 		var pgErr *pgconn.PgError
 		require.ErrorAs(t, err, &pgErr)
 		assert.Equal(t, "23505", pgErr.Code)
@@ -280,6 +305,7 @@ func TestTodoListWrites(t *testing.T) {
 	})
 
 	t.Run("update increments the version, and is guarded by the version read", func(t *testing.T) {
+		insert := inserted(t)
 		row, err := queries.UpdateTodoList(t.Context(), db.UpdateTodoListParams{ID: insert.ID, Name: "Second", CreatedByUserID: "a", Version: 1})
 		require.NoError(t, err)
 		assert.Equal(t, int64(2), row.Version)

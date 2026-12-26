@@ -85,207 +85,216 @@ func assertKeyReused(t *testing.T, r response) {
 		[]genapi.ErrorItem{api.HeaderError(idempotency.Header, validation.CodeIdempotencyKeyReused)}, *problem.Errors)
 }
 
-func TestIdempotencyWithoutAKeyEveryRequestCreates(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
+// TestIdempotentCreate covers a create sent with an Idempotency-Key.
+func TestIdempotentCreate(t *testing.T) {
+	t.Run("without a key every request creates", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
 
-	assert.Equal(t, http.StatusCreated, c.post("/todo-lists", groceries, nil).status)
-	assert.Equal(t, http.StatusCreated, c.post("/todo-lists", groceries, nil).status)
-	assert.Equal(t, 2, rowCount(t, "todo_list"))
+		assert.Equal(t, http.StatusCreated, c.post("/todo-lists", groceries, nil).status)
+		assert.Equal(t, http.StatusCreated, c.post("/todo-lists", groceries, nil).status)
+		assert.Equal(t, 2, rowCount(t, "todo_list"))
+	})
+
+	t.Run("a retry replays the first response", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
+		key := "key-1"
+		first := c.post("/todo-lists", groceries, &key)
+		require.Equal(t, http.StatusCreated, first.status, first.body)
+
+		retry := c.post("/todo-lists", groceries, &key)
+
+		assert.Equal(t, first, retry)
+		assert.Equal(t, 1, rowCount(t, "todo_list"))
+		assert.Len(t, fgaTuples(t, "todo_list:"+first.listID(t), "", ""), 1)
+	})
+
+	t.Run("a todo create replays too", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
+		listID := c.post("/todo-lists", groceries, nil).listID(t)
+		key := "key-1"
+
+		first := c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key)
+		retry := c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key)
+
+		require.Equal(t, http.StatusCreated, first.status, first.body)
+		assert.Equal(t, first, retry)
+		assert.Equal(t, 1, rowCount(t, "todo"))
+	})
+
+	t.Run("a key reused for another request is a 422", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
+		key := "key-1"
+		listID := c.post("/todo-lists", groceries, &key).listID(t)
+
+		assertKeyReused(t, c.post("/todo-lists", `{"name":"Hardware"}`, &key))
+		assertKeyReused(t, c.post("/todo-lists/"+listID+"/todos", groceries, &key))
+		assert.Equal(t, 1, rowCount(t, "todo_list"))
+	})
+
+	t.Run("keys are scoped to their user", func(t *testing.T) {
+		resetDB(t)
+		key := "key-1"
+
+		first := newClient(t, defaultTestUser).post("/todo-lists", groceries, &key).listID(t)
+		second := newClient(t, secondTestUser).post("/todo-lists", groceries, &key).listID(t)
+
+		assert.NotEqual(t, first, second)
+		assert.Equal(t, 2, rowCount(t, "todo_list"))
+	})
+
+	t.Run("a failed request is not remembered", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
+		gone := c.post("/todo-lists", groceries, nil).listID(t)
+		listID := c.post("/todo-lists", `{"name":"Hardware"}`, nil).listID(t)
+		// Only the row: its tuples stay, so the permission check passes, the key is claimed, and the insert fails.
+		execSQL(t, "DELETE FROM todo_list WHERE id = '"+gone+"'")
+		key := "key-1"
+
+		assert.Equal(t, http.StatusNotFound, c.post("/todo-lists/"+gone+"/todos", `{"name":"Milk"}`, &key).status)
+		assert.Equal(t, 0, rowCount(t, "idempotency_key"))
+		// A remembered key would make this, another path, a reused key.
+		assert.Equal(t, http.StatusCreated, c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key).status)
+		assert.Equal(t, 1, rowCount(t, "todo"))
+	})
+
+	t.Run("concurrent requests create once", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
+		key := "key-1"
+
+		responses := make([]response, 2)
+		var wg sync.WaitGroup
+		for i := range responses {
+			wg.Go(func() { responses[i] = c.post("/todo-lists", groceries, &key) })
+		}
+		wg.Wait()
+
+		assert.Equal(t, http.StatusCreated, responses[0].status, responses[0].body)
+		assert.Equal(t, responses[0], responses[1])
+		assert.Equal(t, 1, rowCount(t, "todo_list"))
+	})
+
+	// The second request's claim blocks on the key the first transaction holds, then replays its response.
+	t.Run("waits for the transaction holding the key", func(t *testing.T) {
+		resetDB(t)
+		keys := idempotency.NewKeys(time.Hour)
+		req := &idempotency.Request[string]{
+			Key:    idempotency.Key{UserID: "user", Key: "key-1", Fingerprint: "fingerprint"},
+			Status: http.StatusCreated,
+			Render: func(v string) any { return v },
+		}
+		create := func(value string, hold time.Duration) (idempotency.Outcome[string], error) {
+			return database.InTx(t.Context(), env.app.Pool, func(tx pgx.Tx) (idempotency.Outcome[string], error) {
+				return idempotency.Run(t.Context(), keys, tx, req, func() (string, error) {
+					time.Sleep(hold)
+					return value, nil
+				}, plain[idempotency.Error])
+			}, plain[error])
+		}
+
+		var first idempotency.Outcome[string]
+		var firstErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			first, firstErr = create("first", time.Second)
+		}()
+		time.Sleep(200 * time.Millisecond)
+		second, err := create("second", 0)
+		<-done
+
+		require.NoError(t, firstErr)
+		require.NoError(t, err)
+		want := &idempotency.Response{Status: http.StatusCreated, Body: []byte(`"first"`)}
+		assert.Equal(t, idempotency.Outcome[string]{Value: "first", Response: want}, first)
+		assert.Equal(t, idempotency.Outcome[string]{Response: want}, second)
+	})
+
+	t.Run("the key's length is validated", func(t *testing.T) {
+		for name, key := range map[string]string{"empty": "", "over 255": strings.Repeat("k", 256)} {
+			t.Run(name, func(t *testing.T) {
+				resetDB(t)
+				r := newClient(t, defaultTestUser).post("/todo-lists", groceries, &key)
+
+				require.Equal(t, http.StatusBadRequest, r.status, r.body)
+				var problem genapi.ProblemDetails
+				require.NoError(t, json.Unmarshal([]byte(r.body), &problem))
+				require.NotNil(t, problem.Errors)
+				assert.Equal(t,
+					[]genapi.ErrorItem{api.HeaderError(idempotency.Header, validation.CodeInvalidSize)}, *problem.Errors)
+				assert.Zero(t, rowCount(t, "todo_list"))
+			})
+		}
+	})
 }
 
-func TestIdempotencyRetryReplaysTheFirstResponse(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	key := "key-1"
-	first := c.post("/todo-lists", groceries, &key)
-	require.Equal(t, http.StatusCreated, first.status, first.body)
+// TestIdempotencyKeyExpiry covers keys past IDEMPOTENCY_TTL and the purge job.
+func TestIdempotencyKeyExpiry(t *testing.T) {
+	t.Run("an expired key is taken over, and purged", func(t *testing.T) {
+		resetDB(t)
+		c := newClient(t, defaultTestUser)
+		old, live := "old", "live"
+		first := c.post("/todo-lists", groceries, &old).listID(t)
+		require.Equal(t, http.StatusCreated, c.post("/todo-lists", groceries, &live).status)
+		expire(t, old)
 
-	retry := c.post("/todo-lists", groceries, &key)
+		again := c.post("/todo-lists", groceries, &old).listID(t)
+		assert.NotEqual(t, first, again)
 
-	assert.Equal(t, first, retry)
-	assert.Equal(t, 1, rowCount(t, "todo_list"))
-	assert.Len(t, fgaTuples(t, "todo_list:"+first.listID(t), "", ""), 1)
-}
+		expire(t, old)
+		// The purge job's handler, run directly: the schedule that runs it is TestRecurringJobs's subject, and it's
+		// registered once per process, so a resetDB in an earlier test has deleted it.
+		purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		require.NoError(t, purge.Handle(t.Context(), nil))
 
-func TestIdempotencyTodoCreateReplays(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	listID := c.post("/todo-lists", groceries, nil).listID(t)
-	key := "key-1"
+		rows, err := env.app.Pool.Query(context.Background(), "SELECT key FROM idempotency_key")
+		require.NoError(t, err)
+		keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.Equal(t, []string{"live"}, keys)
+	})
 
-	first := c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key)
-	retry := c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key)
+	t.Run("the purge keeps a key taken over while it runs", func(t *testing.T) {
+		resetDB(t)
+		_, err := env.app.Pool.Exec(t.Context(),
+			"INSERT INTO idempotency_key (user_id, key, fingerprint, created_at) VALUES ('user', 'key', 'old', now() - interval '25 hours')")
+		require.NoError(t, err)
+		purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-	require.Equal(t, http.StatusCreated, first.status, first.body)
-	assert.Equal(t, first, retry)
-	assert.Equal(t, 1, rowCount(t, "todo"))
-}
+		// As ClaimIdempotencyKey takes over an expired key: a new fingerprint, and created_at reset.
+		whileBlockedOnALock(t,
+			func(tx pgx.Tx) {
+				_, err := tx.Exec(t.Context(), "UPDATE idempotency_key SET fingerprint = 'new', created_at = now()")
+				require.NoError(t, err)
+			},
+			func() error { return purge.Handle(t.Context(), nil) })
 
-func TestIdempotencyKeyReusedForAnotherRequest(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	key := "key-1"
-	listID := c.post("/todo-lists", groceries, &key).listID(t)
+		var fingerprint string
+		require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT fingerprint FROM idempotency_key").Scan(&fingerprint),
+			"the key taken over is kept")
+		assert.Equal(t, "new", fingerprint)
+	})
 
-	assertKeyReused(t, c.post("/todo-lists", `{"name":"Hardware"}`, &key))
-	assertKeyReused(t, c.post("/todo-lists/"+listID+"/todos", groceries, &key))
-	assert.Equal(t, 1, rowCount(t, "todo_list"))
-}
+	t.Run("the purge deletes a backlog larger than one batch", func(t *testing.T) {
+		resetDB(t)
+		backlog := 2*jobs.PurgeBatchSize + 500
+		_, err := env.app.Pool.Exec(t.Context(),
+			`INSERT INTO idempotency_key (user_id, key, fingerprint, created_at)
+			 SELECT 'user', 'expired-' || n, 'f', now() - interval '25 hours' FROM generate_series(1, $1) AS n`,
+			backlog)
+		require.NoError(t, err)
+		_, err = env.app.Pool.Exec(t.Context(),
+			"INSERT INTO idempotency_key (user_id, key, fingerprint) SELECT 'user', 'live-' || n, 'f' FROM generate_series(1, 3) AS n")
+		require.NoError(t, err)
 
-func TestIdempotencyKeysAreScopedToTheirUser(t *testing.T) {
-	resetDB(t)
-	key := "key-1"
+		purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		require.NoError(t, purge.Handle(t.Context(), nil))
 
-	first := newClient(t, defaultTestUser).post("/todo-lists", groceries, &key).listID(t)
-	second := newClient(t, secondTestUser).post("/todo-lists", groceries, &key).listID(t)
-
-	assert.NotEqual(t, first, second)
-	assert.Equal(t, 2, rowCount(t, "todo_list"))
-}
-
-func TestIdempotencyFailedRequestIsNotRemembered(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	gone := c.post("/todo-lists", groceries, nil).listID(t)
-	listID := c.post("/todo-lists", `{"name":"Hardware"}`, nil).listID(t)
-	// Only the row: its tuples stay, so the permission check passes, the key is claimed, and the insert fails.
-	execSQL(t, "DELETE FROM todo_list WHERE id = '"+gone+"'")
-	key := "key-1"
-
-	assert.Equal(t, http.StatusNotFound, c.post("/todo-lists/"+gone+"/todos", `{"name":"Milk"}`, &key).status)
-	assert.Equal(t, 0, rowCount(t, "idempotency_key"))
-	// A remembered key would make this, another path, a reused key.
-	assert.Equal(t, http.StatusCreated, c.post("/todo-lists/"+listID+"/todos", `{"name":"Milk"}`, &key).status)
-	assert.Equal(t, 1, rowCount(t, "todo"))
-}
-
-func TestIdempotencyConcurrentRequestsCreateOnce(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	key := "key-1"
-
-	responses := make([]response, 2)
-	var wg sync.WaitGroup
-	for i := range responses {
-		wg.Go(func() { responses[i] = c.post("/todo-lists", groceries, &key) })
-	}
-	wg.Wait()
-
-	assert.Equal(t, http.StatusCreated, responses[0].status, responses[0].body)
-	assert.Equal(t, responses[0], responses[1])
-	assert.Equal(t, 1, rowCount(t, "todo_list"))
-}
-
-// The second request's claim blocks on the key the first transaction holds, then replays its response.
-func TestIdempotencyWaitsForTheTransactionHoldingTheKey(t *testing.T) {
-	resetDB(t)
-	keys := idempotency.NewKeys(time.Hour)
-	req := &idempotency.Request[string]{
-		Key:    idempotency.Key{UserID: "user", Key: "key-1", Fingerprint: "fingerprint"},
-		Status: http.StatusCreated,
-		Render: func(v string) any { return v },
-	}
-	create := func(value string, hold time.Duration) (idempotency.Outcome[string], error) {
-		return database.InTx(t.Context(), env.app.Pool, func(tx pgx.Tx) (idempotency.Outcome[string], error) {
-			return idempotency.Run(t.Context(), keys, tx, req, func() (string, error) {
-				time.Sleep(hold)
-				return value, nil
-			}, plain[idempotency.Error])
-		}, plain[error])
-	}
-
-	var first idempotency.Outcome[string]
-	var firstErr error
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		first, firstErr = create("first", time.Second)
-	}()
-	time.Sleep(200 * time.Millisecond)
-	second, err := create("second", 0)
-	<-done
-
-	require.NoError(t, firstErr)
-	require.NoError(t, err)
-	want := &idempotency.Response{Status: http.StatusCreated, Body: []byte(`"first"`)}
-	assert.Equal(t, idempotency.Outcome[string]{Value: "first", Response: want}, first)
-	assert.Equal(t, idempotency.Outcome[string]{Response: want}, second)
-}
-
-func TestIdempotencyExpiredKeyIsTakenOverAndPurged(t *testing.T) {
-	resetDB(t)
-	c := newClient(t, defaultTestUser)
-	old, live := "old", "live"
-	first := c.post("/todo-lists", groceries, &old).listID(t)
-	require.Equal(t, http.StatusCreated, c.post("/todo-lists", groceries, &live).status)
-	expire(t, old)
-
-	again := c.post("/todo-lists", groceries, &old).listID(t)
-	assert.NotEqual(t, first, again)
-
-	expire(t, old)
-	runDueJobs(t)
-
-	rows, err := env.app.Pool.Query(context.Background(), "SELECT key FROM idempotency_key")
-	require.NoError(t, err)
-	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
-	assert.Equal(t, []string{"live"}, keys)
-}
-
-func TestIdempotencyPurgeKeepsAKeyTakenOverWhileItRuns(t *testing.T) {
-	resetDB(t)
-	_, err := env.app.Pool.Exec(t.Context(),
-		"INSERT INTO idempotency_key (user_id, key, fingerprint, created_at) VALUES ('user', 'key', 'old', now() - interval '25 hours')")
-	require.NoError(t, err)
-	purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
-
-	// As ClaimIdempotencyKey takes over an expired key: a new fingerprint, and created_at reset.
-	whileBlockedOnALock(t,
-		func(tx pgx.Tx) {
-			_, err := tx.Exec(t.Context(), "UPDATE idempotency_key SET fingerprint = 'new', created_at = now()")
-			require.NoError(t, err)
-		},
-		func() error { return purge.Handle(t.Context(), nil) })
-
-	var fingerprint string
-	require.NoError(t, env.app.Pool.QueryRow(t.Context(), "SELECT fingerprint FROM idempotency_key").Scan(&fingerprint),
-		"the key taken over is kept")
-	assert.Equal(t, "new", fingerprint)
-}
-
-func TestIdempotencyPurgeDeletesABacklogLargerThanOneBatch(t *testing.T) {
-	resetDB(t)
-	backlog := 2*jobs.PurgeBatchSize + 500
-	_, err := env.app.Pool.Exec(t.Context(),
-		`INSERT INTO idempotency_key (user_id, key, fingerprint, created_at)
-		 SELECT 'user', 'expired-' || n, 'f', now() - interval '25 hours' FROM generate_series(1, $1) AS n`,
-		backlog)
-	require.NoError(t, err)
-	_, err = env.app.Pool.Exec(t.Context(),
-		"INSERT INTO idempotency_key (user_id, key, fingerprint) SELECT 'user', 'live-' || n, 'f' FROM generate_series(1, 3) AS n")
-	require.NoError(t, err)
-
-	purge := idempotency.NewPurgeJobHandler(env.app.Pool, 24*time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	require.NoError(t, purge.Handle(t.Context(), nil))
-
-	assert.Equal(t, 3, rowCount(t, "idempotency_key"), "only the live keys are left")
-}
-
-func TestIdempotencyKeyLengthIsValidated(t *testing.T) {
-	for name, key := range map[string]string{"empty": "", "over 255": strings.Repeat("k", 256)} {
-		t.Run(name, func(t *testing.T) {
-			resetDB(t)
-			r := newClient(t, defaultTestUser).post("/todo-lists", groceries, &key)
-
-			require.Equal(t, http.StatusBadRequest, r.status, r.body)
-			var problem genapi.ProblemDetails
-			require.NoError(t, json.Unmarshal([]byte(r.body), &problem))
-			require.NotNil(t, problem.Errors)
-			assert.Equal(t,
-				[]genapi.ErrorItem{api.HeaderError(idempotency.Header, validation.CodeInvalidSize)}, *problem.Errors)
-			assert.Zero(t, rowCount(t, "todo_list"))
-		})
-	}
+		assert.Equal(t, 3, rowCount(t, "idempotency_key"), "only the live keys are left")
+	})
 }
