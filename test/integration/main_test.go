@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -40,6 +39,7 @@ import (
 	"github.com/wduncanfraser/go-service-template/internal/authn"
 	"github.com/wduncanfraser/go-service-template/internal/config"
 	"github.com/wduncanfraser/go-service-template/internal/platform/jobs"
+	"github.com/wduncanfraser/go-service-template/internal/platform/logging"
 	"github.com/wduncanfraser/go-service-template/internal/platform/telemetry"
 )
 
@@ -203,8 +203,8 @@ func newAppWith(ctx context.Context, cfg config.Config, tp trace.TracerProvider)
 	if err != nil {
 		return nil, err
 	}
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return app.New(ctx, cfg, tel, logger, app.WithDiscordEndpoints(authn.DiscordEndpoints{
+	level := logging.NewLevel("info")
+	return app.New(ctx, cfg, tel, logging.New(io.Discard, level), level, app.WithDiscordEndpoints(authn.DiscordEndpoints{
 		Authorize: env.discord.URL + "/authorize",
 		Token:     env.discord.URL + "/token",
 		Identity:  env.discord.URL + "/@me",

@@ -65,7 +65,8 @@ func WithDiscordEndpoints(endpoints authn.DiscordEndpoints) Option {
 // three answer. tel is passed in so tests can supply in-memory providers; production builds it with
 // telemetry.New.
 func New(
-	ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger, opts ...Option,
+	ctx context.Context, cfg config.Config, tel *telemetry.Telemetry, logger *slog.Logger, level *slog.LevelVar,
+	opts ...Option,
 ) (*App, error) {
 	o := options{discord: authn.DefaultDiscordEndpoints()}
 	for _, opt := range opts {
@@ -119,6 +120,7 @@ func New(
 	deps := routerDeps{
 		cfg:           cfg,
 		logger:        logger,
+		level:         level,
 		telemetry:     tel,
 		pool:          pool,
 		redis:         rdb,

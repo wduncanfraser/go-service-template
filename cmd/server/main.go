@@ -32,14 +32,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger := logging.New(os.Stdout, cfg.LogLevel)
+	level := logging.NewLevel(cfg.LogLevel)
+	logger := logging.New(os.Stdout, level)
 	slog.SetDefault(logger)
 
 	tel, err := telemetry.New(ctx)
 	if err != nil {
 		return err
 	}
-	a, err := app.New(ctx, cfg, tel, logger)
+	a, err := app.New(ctx, cfg, tel, logger, level)
 	if err != nil {
 		_ = tel.Shutdown(context.Background())
 		return err
