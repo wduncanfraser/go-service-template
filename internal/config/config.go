@@ -107,7 +107,7 @@ func (r Redis) Addr() string { return fmt.Sprintf("%s:%d", r.Host, r.Port) }
 // Jobs configures the background job workers.
 type Jobs struct {
 	// Workers is how many jobs this replica runs at once. 0 runs none; enqueueing still works.
-	Workers int `env:"WORKERS" envDefault:"2"`
+	Workers int `env:"WORKERS" envDefault:"8"`
 	// Retention is how long a dead or orphaned job is kept before it's purged.
 	Retention time.Duration `env:"RETENTION" envDefault:"336h"`
 	// PollInterval is how long an idle worker waits before looking for due jobs again.

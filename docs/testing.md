@@ -25,13 +25,18 @@ OpenFGA: `make test-integration`. Docker must be running.
 ## Load testing
 
 `e2e/` holds a k6 script that runs a fixed create, read, update and delete workload (500 virtual users, 15 requests each
-per iteration, for 60 seconds) and cleans up after itself. It needs a session cookie; see
+per iteration, for 60 seconds) and cleans up after itself. It can run each virtual user as its own user, from sessions
+that `e2e/seed-sessions.sh` writes into Redis, or every virtual user as you, from your own session cookie. See
 [`e2e/README.md`](../e2e/README.md).
 
 ```bash
-cd e2e && k6 run -e COOKIE="<signed session cookie>" load-test.ts
+cd e2e
+SESSION_SIGNING_KEY="<hex signing key>" ./seed-sessions.sh 500
+k6 run -e SESSIONS_FILE=sessions.json load-test.ts
+./seed-sessions.sh --clean
 ```
 
-On a local `docker compose up`, OpenFGA, not the service, is the first bottleneck: it uses several times the CPU of the
-service and Postgres combined. Scale OpenFGA, or adopt the listing strategy in
-[Authorization](authorization.md#listing), before scaling the service.
+On a local `docker compose up`, the service's two CPUs are the first limit. By then most requests are waiting for one
+of the pool's connections, so a bigger `DATABASE_POOLSIZE` shortens the slowest responses, though it doesn't raise
+throughput. OpenFGA uses the most CPU in the stack; [Authorization](authorization.md#listing) describes a listing
+strategy that needs less of it.
