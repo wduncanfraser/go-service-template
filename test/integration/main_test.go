@@ -428,8 +428,11 @@ func sessionCookie(t *testing.T, userID string, ttl time.Duration, refreshToken 
 	return authn.NewSigner(key).Sign(id)
 }
 
+// anonymousClient is a client with no session. Like every test client, it checks each /api/v1 response against the
+// contract (contractCheckingTransport).
 func anonymousClient(t *testing.T) *client {
 	return &client{t: t, http: &http.Client{
+		Transport:     contractCheckingTransport{base: http.DefaultTransport},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
