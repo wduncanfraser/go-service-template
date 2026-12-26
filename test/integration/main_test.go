@@ -73,7 +73,7 @@ const (
 // scripts/check-image-pins.sh fails CI if they differ (run it with --fix to sync them).
 const (
 	postgresImage = "postgres:18-alpine"
-	valkeyImage   = "valkey/valkey:8.1-alpine"
+	valkeyImage   = "valkey/valkey:9.2-alpine"
 	openfgaImage  = "openfga/openfga:v1.23.1"
 )
 
