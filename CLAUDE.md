@@ -72,7 +72,8 @@ constructed in `internal/app/app.go`.
   - Then `database.InTx(ctx, pool, func(tx pgx.Tx) (T, error) {...})`.
   - Every pool connection has `statement_timeout` (`DATABASE_STATEMENTTIMEOUT`); a cancelled statement fails the
     call, so a 500. There's no acquire timeout: a wait for a connection ends with the context (the request's, or a job
-    handler's timeout). The worker's own queue queries have no deadline; they end at shutdown.
+    handler's timeout). The worker's own queue queries have no deadline: a claim ends when shutdown starts, the
+    lease and outcome writes when running jobs are aborted.
   - Tuple writes (`authz.WriteTuples`) go **inside** the transaction, so a failure rolls back the DB change. Deletes
     go the other way: enqueue an `authorization.DeleteTuplesKind` job (`jobs.Enqueue(ctx, tx, ...)`) in the
     transaction, and it deletes the tuples after commit.
@@ -217,9 +218,9 @@ Image tags live in `compose.yaml` and the Dockerfiles (Dependabot-tracked; `redo
 
 The README is the at-a-glance page: what the template is, its layout, running it, the commands, configuration and the
 API's client-facing behaviors. Everything else is a topic doc under `docs/` (architecture, API, authentication,
-authorization, background jobs, idempotency, concurrency, observability, database, deployment, testing, CI), indexed at
-the end of the README. A new mechanism gets its own doc and an index row, not a README section; keep the file names the
-same as in ktor-koin-template.
+authorization, background jobs, idempotency, concurrency, observability, database, deployment, testing, CI,
+customizing), indexed at the end of the README. A new mechanism gets its own doc and an index row, not a README section;
+keep the file names the same as in ktor-koin-template.
 
 ## Style
 
