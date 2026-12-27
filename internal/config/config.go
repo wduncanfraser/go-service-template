@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/caarlos0/env/v11"
+
+	"github.com/wduncanfraser/go-service-template/internal/platform/logging"
 )
 
 // Config is the root application configuration.
@@ -31,10 +33,10 @@ type Config struct {
 // Server configures the HTTP listener and its lifecycle.
 type Server struct {
 	Port int `env:"PORT" envDefault:"8080"`
-	// ManagementPort serves /health/live, /health/ready and /metrics, apart from the API, so exposing the API
-	// port never exposes them. Probes and Prometheus target it; don't route it through an ingress.
+	// ManagementPort serves /health/live, /health/ready, /metrics and /logging, apart from the API, so exposing
+	// the API port never exposes them. Probes and Prometheus target it; don't route it through an ingress.
 	ManagementPort int `env:"MANAGEMENT_PORT" envDefault:"9090"`
-	// ShutdownTimeout bounds graceful shutdown: in-flight requests get this long to finish.
+	// ShutdownTimeout bounds graceful shutdown: in-flight requests and running jobs get this long to finish.
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"15s"`
 	// MaxBodyBytes caps an API request body; a larger one is a 413. Todo payloads are small.
 	MaxBodyBytes int64 `env:"MAX_BODY_BYTES" envDefault:"1048576"`
@@ -140,6 +142,9 @@ func Load() (Config, error) {
 	cfg, err := env.ParseAs[Config]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parse config: %w", err)
+	}
+	if _, err := logging.ParseLevel(cfg.LogLevel); err != nil {
+		return Config{}, fmt.Errorf("LOG_LEVEL must be DEBUG, INFO, WARN or ERROR, got %q", cfg.LogLevel)
 	}
 	if cfg.Server.MaxBodyBytes <= 0 {
 		return Config{}, fmt.Errorf("SERVER_MAX_BODY_BYTES must be positive, got %d", cfg.Server.MaxBodyBytes)

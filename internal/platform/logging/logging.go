@@ -19,7 +19,7 @@ import (
 // INFO). Pass it to New, and to LevelHandler to change it while the service runs.
 func NewLevel(name string) *slog.LevelVar {
 	level := new(slog.LevelVar)
-	if lvl, err := parseLevel(name); err == nil {
+	if lvl, err := ParseLevel(name); err == nil {
 		level.Set(lvl)
 	}
 	return level
@@ -30,8 +30,8 @@ func New(w io.Writer, level slog.Leveler) *slog.Logger {
 	return slog.New(contextHandler{slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})})
 }
 
-// parseLevel parses a level name in any case.
-func parseLevel(name string) (slog.Level, error) {
+// ParseLevel parses a level name (DEBUG, INFO, WARN or ERROR) in any case.
+func ParseLevel(name string) (slog.Level, error) {
 	var lvl slog.Level
 	err := lvl.UnmarshalText([]byte(strings.ToUpper(name)))
 	return lvl, err //nolint:wrapcheck // slog's message names the bad value
@@ -44,7 +44,8 @@ type levelBody struct {
 
 // LevelHandler serves the management port's /logging: GET answers {"level":"INFO"}, and PUT {"level":"debug"}
 // changes level and answers the new one. An unknown level, or a body that isn't that JSON, is a 400 and changes
-// nothing. A change is logged with logger at WARN, so it shows at every level but ERROR.
+// nothing. A change is logged with logger at WARN, while the more verbose of the old and new levels applies, so
+// it shows whatever the level.
 func LevelHandler(level *slog.LevelVar, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut {
@@ -53,15 +54,23 @@ func LevelHandler(level *slog.LevelVar, logger *slog.Logger) http.Handler {
 				http.Error(w, "the body must be {\"level\": \"<level>\"}", http.StatusBadRequest)
 				return
 			}
-			lvl, err := parseLevel(body.Level)
+			lvl, err := ParseLevel(body.Level)
 			if err != nil {
 				http.Error(w, "unknown level: use DEBUG, INFO, WARN or ERROR", http.StatusBadRequest)
 				return
 			}
 			from := level.Level()
-			level.Set(lvl)
-			logger.WarnContext(r.Context(), "log level changed",
-				slog.String("from", from.String()), slog.String("to", lvl.String()))
+			logChange := func() {
+				logger.WarnContext(r.Context(), "log level changed",
+					slog.String("from", from.String()), slog.String("to", lvl.String()))
+			}
+			if lvl > from { // quieter: log while the old level still applies
+				logChange()
+				level.Set(lvl)
+			} else {
+				level.Set(lvl)
+				logChange()
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(levelBody{Level: level.Level().String()})

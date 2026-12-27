@@ -84,7 +84,7 @@ var env struct {
 	discord *httptest.Server
 	app     *app.App
 	server  *httptest.Server
-	// management serves the app's ManagementHandler: health probes and metrics.
+	// management serves the app's ManagementHandler: health probes, metrics and the log level.
 	management *httptest.Server
 	terminates []func()
 }
@@ -186,7 +186,6 @@ func startInfrastructure(ctx context.Context) error {
 		OpenFGA: config.OpenFGA{APIURL: fgaURL, StoreName: "todo"},
 		// The default; with none, every key would be expired.
 		Idempotency: config.Idempotency{TTL: 24 * time.Hour},
-		LogLevel:    "ERROR",
 	}
 	return nil
 }

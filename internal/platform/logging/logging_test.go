@@ -142,6 +142,17 @@ func TestLevelHandler(t *testing.T) {
 		assert.Equal(t, "DEBUG", logged[0]["to"])
 	})
 
+	for name, tc := range map[string]struct{ from, to string }{
+		"down to ERROR": {"info", "error"},
+		"up from ERROR": {"error", "debug"},
+	} {
+		t.Run("a change "+name+" is still logged", func(t *testing.T) {
+			_, logged := serve(t, logging.NewLevel(tc.from), http.MethodPut, `{"level":"`+tc.to+`"}`)
+			require.Len(t, logged, 1)
+			assert.Equal(t, "log level changed", logged[0]["msg"])
+		})
+	}
+
 	for name, body := range map[string]string{
 		"an unknown level":       `{"level":"verbose"}`,
 		"a body that isn't JSON": `debug`,
