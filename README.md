@@ -107,7 +107,7 @@ Settings come from environment variables; unset ones take the defaults.
 | `LOG_LEVEL` | `INFO` | Minimum log level at startup; change it while the service runs with `/logging` on the management port |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` / `DATABASE_PASSWORD` | `todo` / `todo` | Database role and password |
-| `DATABASE_POOLSIZE` | `10` | Maximum pool connections |
+| `DATABASE_POOLSIZE` | `10` | Maximum pool connections; see [Pool size](docs/database.md#pool-size) |
 | `DATABASE_STATEMENTTIMEOUT` | `30s` | Postgres `statement_timeout` on every pooled connection: a statement that runs longer is cancelled and the call fails (a request gets a 500, and the cause is logged) |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | `localhost` / `6379` / `valkey` | Valkey, for sessions |
 | `OPENFGA_APIURL` | `http://localhost:8081` | OpenFGA's API |
