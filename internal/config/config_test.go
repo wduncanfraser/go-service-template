@@ -98,6 +98,23 @@ func TestLoadJobsDefaultsAndDurations(t *testing.T) {
 	assert.Equal(t, 500*time.Millisecond, cfg.Jobs.PollInterval)
 }
 
+func TestLoadLogLevel(t *testing.T) {
+	t.Run("accepts a level in any case", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("LOG_LEVEL", "debug")
+		cfg, err := config.Load()
+		require.NoError(t, err)
+		assert.Equal(t, "debug", cfg.LogLevel)
+	})
+	t.Run("refuses an unknown level", func(t *testing.T) {
+		setRequired(t)
+		t.Setenv("LOG_LEVEL", "verbose")
+		_, err := config.Load()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "LOG_LEVEL")
+	})
+}
+
 func TestLoadRefusesInvalidJobSettings(t *testing.T) {
 	for name, value := range map[string]string{"JOBS_WORKERS": "-1", "JOBS_RETENTION": "0s", "JOBS_POLL_INTERVAL": "0s"} {
 		t.Run(name, func(t *testing.T) {

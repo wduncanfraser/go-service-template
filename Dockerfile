@@ -16,6 +16,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/serve
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/server /server
 USER nonroot:nonroot
-# 8080 serves the API; 9090 is the management port (health probes and metrics), never routed by an ingress.
+# 8080 serves the API; 9090 is the management port (health probes, metrics and the log level), never routed by an
+# ingress.
 EXPOSE 8080 9090
 ENTRYPOINT ["/server"]

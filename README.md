@@ -104,7 +104,7 @@ Settings come from environment variables; unset ones take the defaults.
 | `SERVER_MANAGEMENT_PORT` | `9090` | Listen port for `/health/live`, `/health/ready`, `/metrics` and `/logging`; don't expose it publicly |
 | `SERVER_SHUTDOWN_TIMEOUT` | `15s` | How long in-flight requests and running jobs may finish after a shutdown signal |
 | `SERVER_MAX_BODY_BYTES` | `1048576` (1 MiB) | Largest API request body; a larger one is a 413 |
-| `LOG_LEVEL` | `INFO` | Minimum log level at startup; change it while the service runs with `/logging` on the management port |
+| `LOG_LEVEL` | `INFO` | Minimum log level at startup (`DEBUG`, `INFO`, `WARN` or `ERROR`; anything else stops startup); change it while the service runs with `/logging` on the management port |
 | `DATABASE_URL` | `postgres://localhost:5432/todo?sslmode=disable` | Postgres URL, without credentials |
 | `DATABASE_USER` / `DATABASE_PASSWORD` | `todo` / `todo` | Database role and password |
 | `DATABASE_POOLSIZE` | `10` | Maximum pool connections; see [Pool size](docs/database.md#pool-size) |
@@ -172,8 +172,8 @@ the other members and the error items are described in [API](docs/api.md#errors)
 | [Idempotency keys](docs/idempotency.md) | Safe retries of the creates |
 | [Concurrent updates](docs/concurrency.md) | Versions, `ETag` and `If-Match` |
 | [Observability](docs/observability.md) | Tracing, metrics, health and logs |
-| [Database](docs/database.md) | Migrations and sqlc code generation |
-| [Deployment](docs/deployment.md) | The service and migrations images, health probes |
+| [Database](docs/database.md) | Migrations, sqlc code generation, changing the schema safely, pool size |
+| [Deployment](docs/deployment.md) | The service and migrations images, shutdown, ports, health probes, limits and timeouts |
 | [Testing](docs/testing.md) | Unit, integration and load tests |
 | [Continuous integration](docs/ci.md) | The CI jobs, the merge queue, Dependabot and image pins |
 | [Customizing](docs/customizing.md) | Renaming the template, replacing the example API, adding a feature module |
