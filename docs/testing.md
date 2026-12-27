@@ -52,7 +52,7 @@ k6 run -e SESSIONS_FILE=sessions.json load-test.ts
 ./seed-sessions.sh --clean
 ```
 
-On a local `docker compose up`, the service's two CPUs are the first limit. By then most requests are waiting for one
-of the pool's connections, so a bigger `DATABASE_POOLSIZE` shortens the slowest responses, though it doesn't raise
-throughput. OpenFGA uses the most CPU in the stack; [Authorization](authorization.md#listing) describes a listing
-strategy that needs less of it.
+On a local `docker compose up`, the service's two CPUs are the first limit. By then most requests are waiting for one of
+the pool's connections, so a bigger `DATABASE_POOLSIZE` shortens the slowest responses, though it doesn't raise
+throughput ([Pool size](database.md#pool-size)). OpenFGA uses the most CPU in the stack;
+[Authorization](authorization.md#listing) describes a listing strategy that needs less of it.
