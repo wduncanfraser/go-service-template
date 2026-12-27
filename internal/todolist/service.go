@@ -19,8 +19,9 @@ import (
 // unexpected).
 //
 // Authorization checks run before the transaction opens, so a pooled database connection is never
-// held across an OpenFGA round trip. Tuple writes and deletes run inside the transaction, so a failed
-// tuple write rolls the row change back: a list is never committed without its owner tuple.
+// held across an OpenFGA round trip. Tuple writes run inside the transaction, so a failed tuple write
+// rolls the row change back: a list is never committed without its owner tuple. A delete enqueues a
+// job in the same transaction that removes the list's tuples after the commit.
 type Service struct {
 	db    database.DB
 	repo  *Repository

@@ -1,6 +1,7 @@
 # Database
 
-The schema is managed with migrations, and sqlc generates typed Go from the SQL queries.
+The schema is managed with migrations, and sqlc generates typed Go from the SQL queries. This doc covers both, how to
+change the schema without downtime, and how to size the connection pool.
 
 ## Migrations
 
@@ -50,8 +51,8 @@ The service keeps a pool of database connections, and a request or job waits for
 - **When to raise it.** When requests wait for a connection while the database still has CPU to spare. The
   `pgxpool_empty_acquire_total` counter goes up for every request that had to wait, and
   `pgxpool_empty_acquire_wait_time_nanoseconds_total` adds up how long they waited.
-- **What it buys.** In a load test at 400 concurrent users on a local `docker compose up`, a pool of 40 instead of 10
-  cut the slowest responses (p99) from 465 to 301 ms, with little gain in throughput: the service's two CPUs were the
-  limit.
+- **What it buys.** In a load test at 400 concurrent users (`k6 run --vus 400`) on a local `docker compose up`, a pool
+  of 40 instead of 10 cut the slowest responses (p99) from 465 to 301 ms, with little gain in throughput: the service's
+  two CPUs were the limit.
 - **More replicas than the budget allows.** Put a connection pooler such as PgBouncer in front of Postgres. In its
   transaction mode, check the driver's prepared-statement settings first.

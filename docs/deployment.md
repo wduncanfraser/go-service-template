@@ -1,7 +1,7 @@
 # Deployment
 
-A release ships two images: the service, and the migrations that must run before it. This doc covers both, and how to
-point Kubernetes probes at the service.
+A release ships two images: the service, and the migrations that must run before it. This doc covers both, then
+shutdown, the ports, the Kubernetes probes, the service's limits and timeouts, and the metrics.
 
 ## Service image
 
@@ -78,9 +78,17 @@ about each request. To debug one pod, port-forward to its management port and ch
   `startupProbe`, if you use one) at `/health/ready`, both on the management port.
 - **Why.** Liveness checks only the process. A Postgres, Redis or OpenFGA outage then takes replicas out of the load
   balancer instead of restarting them, which wouldn't bring the dependency back.
+- **Under load.** `/health/ready` checks Postgres through the service's own pool, and each check has 2 seconds. If every
+  connection stays busy for longer than that, the check fails and the replica leaves the load balancer until a
+  connection frees up. Size the pool so that normal peaks don't do this ([Pool size](database.md#pool-size)).
 - **Not public.** A failing check's entry in `/health/ready`'s body includes its error, which names hosts and the
   database user. That's one reason the management port stays inside the cluster.
 - **During shutdown.** The management port closes last, so the probes keep answering while in-flight requests finish.
+
+What the endpoints check is in [Observability](observability.md#health).
+
+## Limits and timeouts
+
 - **Bounded waits.** Each statement is bounded by `DATABASE_STATEMENTTIMEOUT`
   ([Configuration](../README.md#configuration)), so a stalled one fails and gives its connection back. A wait for a pool
   connection ends with the request: when the client goes away, or a job run's timeout passes.
@@ -89,8 +97,6 @@ about each request. To debug one pod, port-forward to its management port and ch
   5. OpenFGA calls aren't retried: a failed call fails the request, and a job retries through the queue.
 - **Long statements.** A statement that's long by design, such as a backfill run as a job, raises its own limit inside
   its transaction (`SET LOCAL statement_timeout = '10min'`) instead of loosening the default for every request.
-
-What the endpoints check is in [Observability](observability.md#health).
 
 ## Metrics
 

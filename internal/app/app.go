@@ -37,7 +37,7 @@ const (
 type App struct {
 	// Handler serves the API, sign-in and logout on the server port.
 	Handler http.Handler
-	// ManagementHandler serves /health/live, /health/ready and /metrics on the management port.
+	// ManagementHandler serves /health/live, /health/ready, /metrics and /logging on the management port.
 	ManagementHandler http.Handler
 	Pool              *pgxpool.Pool
 	Redis             *redis.Client
